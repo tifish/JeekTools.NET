@@ -154,16 +154,32 @@ internal sealed class McpPipeServer(
         async Task ProcessAsync(JsonNode message, string? requestKey)
         {
             CancellationTokenSource? request = null;
+            var registered = false;
+
+            void ReleaseRequest()
+            {
+                if (registered && requestKey is not null && request is not null)
+                {
+                    registered = false;
+                    requests.TryRemove(new KeyValuePair<string, CancellationTokenSource>(requestKey, request));
+                }
+            }
+
             try
             {
                 if (Volatile.Read(ref sessionEnded) != 0 || sessionToken.IsCancellationRequested)
                     return;
 
                 request = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
-                if (requestKey is not null && !requests.TryAdd(requestKey, request))
-                    throw new InvalidOperationException($"A request with id {requestKey} is already running.");
+                if (requestKey is not null)
+                {
+                    if (!requests.TryAdd(requestKey, request))
+                        throw new InvalidOperationException($"A request with id {requestKey} is already running.");
+                    registered = true;
+                }
 
                 var response = await dispatch(message, request.Token).ConfigureAwait(false);
+                ReleaseRequest();
                 if (response is not null)
                     await WriteAsync(response).ConfigureAwait(false);
             }
@@ -173,6 +189,7 @@ internal sealed class McpPipeServer(
             }
             catch (Exception ex)
             {
+                ReleaseRequest();
                 if (Volatile.Read(ref sessionEnded) != 0 || sessionToken.IsCancellationRequested)
                     return;
 
@@ -191,8 +208,7 @@ internal sealed class McpPipeServer(
             }
             finally
             {
-                if (requestKey is not null)
-                    requests.TryRemove(requestKey, out _);
+                ReleaseRequest();
                 request?.Dispose();
             }
         }
