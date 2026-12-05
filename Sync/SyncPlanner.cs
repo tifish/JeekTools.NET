@@ -5,7 +5,9 @@ public sealed record SyncBaselineRecord(
     string RelativePath,
     long Size,
     long LocalLastModifiedMs,
-    long RemoteLastModifiedMs);
+    long RemoteLastModifiedMs,
+    long LocalEditedAtMs = 0,
+    long RemoteEditedAtMs = 0);
 
 /// <summary>Planned sync action produced by <see cref="SyncPlanner"/>.</summary>
 public abstract record SyncPlanAction(string RelativePath)
@@ -50,7 +52,8 @@ public static class SyncPlanner
         IReadOnlyList<SyncedFileInfo> remoteFiles,
         IReadOnlyDictionary<string, SyncBaselineRecord> baseline,
         SyncDirection direction = SyncDirection.SendReceive,
-        long toleranceMs = SyncFingerprint.DefaultTimestampToleranceMs)
+        long toleranceMs = SyncFingerprint.DefaultTimestampToleranceMs,
+        bool preferEditedAtWhenSameMtime = false)
     {
         var localMap = new Dictionary<string, SyncedFileInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in localFiles)
@@ -166,7 +169,20 @@ public static class SyncPlanner
             // SendReceive conflict/update resolution.
             if (baseEntry is null)
             {
-                actions.Add(new SyncPlanAction.ResolveConflict(local, remote));
+                if (preferEditedAtWhenSameMtime
+                    && Math.Abs(local.LastModifiedMs - remote.LastModifiedMs) <= toleranceMs
+                    && local.Size != remote.Size
+                    && local.EditedAtMs != remote.EditedAtMs)
+                {
+                    if (local.EditedAtMs > remote.EditedAtMs)
+                        actions.Add(new SyncPlanAction.Upload(local, Overwrite: true));
+                    else
+                        actions.Add(new SyncPlanAction.Download(remote, ReplaceExisting: local));
+                }
+                else
+                {
+                    actions.Add(new SyncPlanAction.ResolveConflict(local, remote));
+                }
             }
             else
             {
@@ -177,7 +193,22 @@ public static class SyncPlanner
                 else if (!localUnchanged && remoteUnchanged)
                     actions.Add(new SyncPlanAction.Upload(local, Overwrite: true));
                 else if (!localUnchanged && !remoteUnchanged)
-                    actions.Add(new SyncPlanAction.ResolveConflict(local, remote));
+                {
+                    if (preferEditedAtWhenSameMtime
+                        && Math.Abs(local.LastModifiedMs - remote.LastModifiedMs) <= toleranceMs
+                        && local.Size != remote.Size
+                        && local.EditedAtMs != remote.EditedAtMs)
+                    {
+                        if (local.EditedAtMs > remote.EditedAtMs)
+                            actions.Add(new SyncPlanAction.Upload(local, Overwrite: true));
+                        else
+                            actions.Add(new SyncPlanAction.Download(remote, ReplaceExisting: local));
+                    }
+                    else
+                    {
+                        actions.Add(new SyncPlanAction.ResolveConflict(local, remote));
+                    }
+                }
             }
         }
 

@@ -1,6 +1,3 @@
-using Microsoft.Extensions.Logging;
-using ZLogger;
-
 namespace JeekTools.Sync;
 
 /// <summary>
@@ -11,8 +8,6 @@ namespace JeekTools.Sync;
 /// </summary>
 public sealed class FileSyncEngine : IDisposable
 {
-    private static readonly ILogger Log = LogManager.CreateLogger(nameof(FileSyncEngine));
-
     private readonly SyncDirectoryOptions _options;
     private readonly SyncDirectoryPool _pool;
     private readonly SyncUploadStore _uploads;
@@ -253,7 +248,6 @@ public sealed class FileSyncEngine : IDisposable
             var moved = new FileInfo(toPath);
             var movedMtimeMs = new DateTimeOffset(moved.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
             var rev = watcher.RecordRename(validFrom, new SyncedFileInfo(validTo, moved.Length, movedMtimeMs, fp), originDeviceId);
-            Log.ZLogInformation($"Renamed synced file {validFrom} -> {validTo}");
             return new SyncRenameResult(Renamed: true, SkippedMismatch: false, validTo, moved.Length, movedMtimeMs, rev);
         }
         finally
@@ -290,13 +284,11 @@ public sealed class FileSyncEngine : IDisposable
             if (!SyncFingerprint.MatchesMeta(info.Length, actualMtimeMs, expectedSize, expectedLastModifiedMs, _options.TimestampToleranceMs))
             {
                 var curRev = watcher.RecordUpsert(new SyncedFileInfo(validPath, info.Length, actualMtimeMs), originDeviceId: null);
-                Log.ZLogInformation($"Skipped sync delete of {validPath}: file changed on disk");
                 return new SyncDeleteResult(Deleted: false, SkippedModified: true, Revision: curRev);
             }
 
             SyncFileTrash.Delete(directory, targetPath, validPath, _options.DeleteMode, _options.TrashRetention);
             var rev = watcher.RecordRemove(validPath, originDeviceId);
-            Log.ZLogInformation($"Sync deleted {validPath} in {directory}");
             return new SyncDeleteResult(Deleted: true, SkippedModified: false, Revision: rev);
         }
         finally
@@ -351,7 +343,6 @@ public sealed class FileSyncEngine : IDisposable
                 var moved = new FileInfo(candidatePath);
                 var mtimeMs = new DateTimeOffset(moved.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
                 var rev = watcher.RecordRename(validPath, new SyncedFileInfo(candidateRel, moved.Length, mtimeMs), originDeviceId);
-                Log.ZLogInformation($"Renamed sync conflict {validPath} -> {candidateRel}");
                 return new SyncConflictRenameResult(candidateRel, moved.Length, mtimeMs, rev);
             }
 

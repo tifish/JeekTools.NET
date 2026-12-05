@@ -26,7 +26,8 @@ public sealed record SyncedFileInfo(
     string RelativePath,
     long Size,
     long LastModifiedMs,
-    string? Fingerprint = null);
+    string? Fingerprint = null,
+    long EditedAtMs = 0);
 
 /// <summary>Current health and revision state of a configured sync directory.</summary>
 public sealed record SyncDirectoryStatus(
@@ -149,6 +150,9 @@ public sealed class SyncDirectoryOptions
 
     /// <summary>Expiration time for abandoned partial chunked upload temp files.</summary>
     public TimeSpan PartialUploadRetention { get; init; } = TimeSpan.FromHours(24);
+
+    /// <summary>Optional warning logger callback so JeekTools.Sync stays zero-dependency and NativeAOT-safe.</summary>
+    public Action<string, Exception?>? OnWarning { get; init; }
 }
 
 public sealed class SyncConflictException(string message) : IOException(message);

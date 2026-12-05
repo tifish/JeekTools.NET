@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using Microsoft.Extensions.Logging;
-using ZLogger;
+using System.Text.Json.Nodes;
 
 namespace JeekTools.Sync;
 
@@ -15,23 +14,6 @@ namespace JeekTools.Sync;
 /// </summary>
 public sealed class SyncDirectoryWatcher : IDisposable
 {
-    private static readonly ILogger Log = LogManager.CreateLogger(nameof(SyncDirectoryWatcher));
-    private static readonly JsonSerializerOptions PersistenceJsonOptions = new()
-    {
-        WriteIndented = false,
-    };
-
-    private sealed class PersistedState
-    {
-        public string DirectoryPath { get; set; } = "";
-        public string DirectoryKey { get; set; } = "";
-        public bool MarkerInitialized { get; set; }
-        public long Revision { get; set; }
-        public long EarliestDeltaBaseRevision { get; set; }
-        public List<SyncedFileInfo> Entries { get; set; } = [];
-        public List<RevisionDelta> Deltas { get; set; } = [];
-    }
-
     private sealed record RevisionDelta(long Revision, List<string> UpsertedPaths, List<string> DeletedPaths);
 
     private sealed record StabilitySample(long Size, long LastWriteTicksUtc, DateTime ObservedUtc);
@@ -381,21 +363,52 @@ public sealed class SyncDirectoryWatcher : IDisposable
         if (_stateFilePath is null)
             return;
 
-        PersistedState? snapshot = null;
+        JsonObject? snapshot = null;
         lock (_gate)
         {
             if (!_persistenceDirty || !_initialized)
                 return;
             _persistenceDirty = false;
-            snapshot = new PersistedState
+            var entriesArr = new JsonArray();
+            foreach (var e in _entries.Values.OrderBy(e => e.RelativePath, StringComparer.OrdinalIgnoreCase))
             {
-                DirectoryPath = _directory,
-                DirectoryKey = _directoryKey,
-                MarkerInitialized = _markerInitialized,
-                Revision = _revision,
-                EarliestDeltaBaseRevision = _earliestDeltaBaseRevision,
-                Entries = _entries.Values.OrderBy(e => e.RelativePath, StringComparer.OrdinalIgnoreCase).ToList(),
-                Deltas = _deltas.ToList(),
+                var item = new JsonObject
+                {
+                    ["relativePath"] = e.RelativePath,
+                    ["size"] = e.Size,
+                    ["lastModifiedMs"] = e.LastModifiedMs,
+                };
+                if (!string.IsNullOrEmpty(e.Fingerprint))
+                    item["fingerprint"] = e.Fingerprint;
+                if (e.EditedAtMs != 0)
+                    item["editedAtMs"] = e.EditedAtMs;
+                entriesArr.Add((JsonNode?)item);
+            }
+
+            var deltasArr = new JsonArray();
+            foreach (var d in _deltas)
+            {
+                var up = new JsonArray();
+                foreach (var p in d.UpsertedPaths) up.Add((JsonNode?)JsonValue.Create(p));
+                var del = new JsonArray();
+                foreach (var p in d.DeletedPaths) del.Add((JsonNode?)JsonValue.Create(p));
+                deltasArr.Add((JsonNode?)new JsonObject
+                {
+                    ["revision"] = d.Revision,
+                    ["upsertedPaths"] = up,
+                    ["deletedPaths"] = del,
+                });
+            }
+
+            snapshot = new JsonObject
+            {
+                ["directoryPath"] = _directory,
+                ["directoryKey"] = _directoryKey,
+                ["markerInitialized"] = _markerInitialized,
+                ["revision"] = _revision,
+                ["earliestDeltaBaseRevision"] = _earliestDeltaBaseRevision,
+                ["entries"] = entriesArr,
+                ["deltas"] = deltasArr,
             };
         }
 
@@ -404,12 +417,30 @@ public sealed class SyncDirectoryWatcher : IDisposable
 
         try
         {
-            var json = JsonSerializer.Serialize(snapshot, PersistenceJsonOptions);
-            SharedDataFile.WriteAllTextAtomic(_stateFilePath, json);
+            WriteAllTextAtomic(_stateFilePath, snapshot.ToJsonString());
         }
         catch (Exception ex)
         {
-            Log.ZLogWarning(ex, $"Could not persist sync index state to {_stateFilePath}");
+            _options.OnWarning?.Invoke($"Could not persist sync index state to {_stateFilePath}", ex);
+        }
+    }
+
+    private static void WriteAllTextAtomic(string path, string contents)
+    {
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        var temporary = path + $".{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, contents);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch { /* best-effort cleanup */ }
         }
     }
 
@@ -439,25 +470,49 @@ public sealed class SyncDirectoryWatcher : IDisposable
             return false;
         try
         {
-            var state = JsonSerializer.Deserialize<PersistedState>(File.ReadAllText(_stateFilePath), PersistenceJsonOptions);
-            if (state is null || !string.Equals(state.DirectoryKey, _directoryKey, StringComparison.OrdinalIgnoreCase))
+            var root = JsonNode.Parse(File.ReadAllText(_stateFilePath)) as JsonObject;
+            var key = root?["directoryKey"]?.GetValue<string>();
+            if (root is null || !string.Equals(key, _directoryKey, StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            _markerInitialized = state.MarkerInitialized;
-            _revision = state.Revision;
-            _earliestDeltaBaseRevision = state.EarliestDeltaBaseRevision;
+            _markerInitialized = root["markerInitialized"]?.GetValue<bool>() ?? false;
+            _revision = root["revision"]?.GetValue<long>() ?? 0;
+            _earliestDeltaBaseRevision = root["earliestDeltaBaseRevision"]?.GetValue<long>() ?? 0;
             _entries.Clear();
-            foreach (var entry in state.Entries ?? [])
-                _entries[entry.RelativePath] = entry;
+            if (root["entries"] is JsonArray entriesArr)
+            {
+                foreach (var node in entriesArr.OfType<JsonObject>())
+                {
+                    var rel = node["relativePath"]?.GetValue<string>();
+                    if (string.IsNullOrEmpty(rel)) continue;
+                    var size = node["size"]?.GetValue<long>() ?? 0;
+                    var mtime = node["lastModifiedMs"]?.GetValue<long>() ?? 0;
+                    var fp = node["fingerprint"]?.GetValue<string>();
+                    var edited = node["editedAtMs"]?.GetValue<long>() ?? 0;
+                    _entries[rel] = new SyncedFileInfo(rel, size, mtime, fp, edited);
+                }
+            }
             _deltas.Clear();
-            if (state.Deltas is not null)
-                _deltas.AddRange(state.Deltas);
+            if (root["deltas"] is JsonArray deltasArr)
+            {
+                foreach (var node in deltasArr.OfType<JsonObject>())
+                {
+                    var rev = node["revision"]?.GetValue<long>() ?? 0;
+                    var up = new List<string>();
+                    if (node["upsertedPaths"] is JsonArray upArr)
+                        foreach (var s in upArr) if (s?.GetValue<string>() is { Length: > 0 } p) up.Add(p);
+                    var del = new List<string>();
+                    if (node["deletedPaths"] is JsonArray delArr)
+                        foreach (var s in delArr) if (s?.GetValue<string>() is { Length: > 0 } p) del.Add(p);
+                    _deltas.Add(new RevisionDelta(rev, up, del));
+                }
+            }
             _initialized = _revision > 0;
             return true;
         }
         catch (Exception ex)
         {
-            Log.ZLogWarning(ex, $"Could not load persisted sync index state from {_stateFilePath}; rebuilding");
+            _options.OnWarning?.Invoke($"Could not load persisted sync index state from {_stateFilePath}; rebuilding", ex);
             return false;
         }
     }
@@ -526,7 +581,7 @@ public sealed class SyncDirectoryWatcher : IDisposable
         }
         catch (Exception ex)
         {
-            Log.ZLogWarning(ex, $"Could not start FileSystemWatcher for sync directory {_directory}");
+            _options.OnWarning?.Invoke($"Could not start FileSystemWatcher for sync directory {_directory}", ex);
         }
     }
 

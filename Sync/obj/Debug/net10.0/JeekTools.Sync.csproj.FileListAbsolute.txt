@@ -1,0 +1,12 @@
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\bin\Debug\net10.0\JeekTools.Sync.deps.json
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\bin\Debug\net10.0\JeekTools.Sync.dll
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\bin\Debug\net10.0\JeekTools.Sync.pdb
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\JeekTools.Sync.GeneratedMSBuildEditorConfig.editorconfig
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\JeekTools.Sync.AssemblyInfoInputs.cache
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\JeekTools.Sync.AssemblyInfo.cs
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\JeekTools.Sync.csproj.CoreCompileInputs.cache
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\JeekTools.Sync.sourcelink.json
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\JeekTools.Sync.dll
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\refint\JeekTools.Sync.dll
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\JeekTools.Sync.pdb
+D:\MyOpenSource\JeekPhoto\JeekTools.NET\Sync\obj\Debug\net10.0\ref\JeekTools.Sync.dll

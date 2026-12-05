@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace JeekTools.Sync;
 
@@ -53,7 +53,7 @@ public sealed class SyncUploadStore
 
         try
         {
-            var meta = JsonSerializer.Deserialize<PartialUploadMeta>(File.ReadAllText(metaPath));
+            var meta = ReadMeta(metaPath);
             if (meta is null
                 || !string.Equals(meta.RelativePath, validatedRelativePath, StringComparison.OrdinalIgnoreCase)
                 || meta.TotalSize != totalSize
@@ -123,7 +123,7 @@ public sealed class SyncUploadStore
                 if (!File.Exists(tmpPath) || !File.Exists(metaPath))
                     throw new SyncConflictException("断点续传会话已失效，请重新查询偏移量。");
 
-                var meta = JsonSerializer.Deserialize<PartialUploadMeta>(File.ReadAllText(metaPath));
+                var meta = ReadMeta(metaPath);
                 if (meta is null
                     || !string.Equals(meta.RelativePath, validatedRelativePath, StringComparison.OrdinalIgnoreCase)
                     || meta.TotalSize != totalSize
@@ -230,9 +230,34 @@ public sealed class SyncUploadStore
         (Path.Combine(directory, $".jeek-sync-up-{uploadId}.tmp"),
          Path.Combine(directory, $".jeek-sync-up-{uploadId}.meta.json"));
 
+    private static PartialUploadMeta? ReadMeta(string metaPath)
+    {
+        var obj = JsonNode.Parse(File.ReadAllText(metaPath)) as JsonObject;
+        if (obj is null)
+            return null;
+        return new PartialUploadMeta
+        {
+            UploadId = obj["uploadId"]?.GetValue<string>() ?? "",
+            DeviceId = obj["deviceId"]?.GetValue<string>() ?? "",
+            RelativePath = obj["relativePath"]?.GetValue<string>() ?? "",
+            TotalSize = obj["totalSize"]?.GetValue<long>() ?? 0,
+            LastModifiedMs = obj["lastModifiedMs"] is JsonValue lm ? lm.GetValue<long>() : null,
+            UpdatedAtUtc = obj["updatedAtUtc"] is JsonValue u && DateTimeOffset.TryParse(u.GetValue<string>(), out var dto) ? dto : DateTimeOffset.MinValue,
+        };
+    }
+
     private static void WriteMeta(string metaPath, PartialUploadMeta meta)
     {
-        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(meta));
+        var obj = new JsonObject
+        {
+            ["uploadId"] = meta.UploadId,
+            ["deviceId"] = meta.DeviceId,
+            ["relativePath"] = meta.RelativePath,
+            ["totalSize"] = meta.TotalSize,
+            ["lastModifiedMs"] = meta.LastModifiedMs,
+            ["updatedAtUtc"] = meta.UpdatedAtUtc.ToString("O"),
+        };
+        var bytes = Encoding.UTF8.GetBytes(obj.ToJsonString());
         using (var fs = new FileStream(metaPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
         {
             fs.SetLength(0);

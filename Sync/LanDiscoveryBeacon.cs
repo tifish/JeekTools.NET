@@ -1,9 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.Json;
-using Microsoft.Extensions.Logging;
-using ZLogger;
+using System.Text.Json.Nodes;
 
 namespace JeekTools.Sync;
 
@@ -17,8 +15,8 @@ public sealed record LanDiscoveryReply(
     string Nonce);
 
 /// <summary>
-/// Zero-idle-traffic UDP LAN auto-discovery responder (and client probe) shared by Jeek apps
-/// (JeekPhoto, JeekMusic, etc.).
+/// Zero-idle-traffic, NativeAOT-compatible UDP LAN auto-discovery responder (and client probe)
+/// shared by Jeek apps (JeekPhoto, JeekMusic, etc.).
 /// Sits completely silent until a paired client sends a small UDP probe containing the service
 /// name and its server certificate fingerprint prefix (<c>fpPrefix</c>); only matching servers
 /// reply via UDP unicast with their current LAN addresses and port, so DHCP IP changes recover
@@ -29,36 +27,11 @@ public sealed class LanDiscoveryBeacon : IDisposable
     public const int DefaultPort = 47821;
     public const string DefaultMulticastAddress = "239.255.74.75";
 
-    private static readonly ILogger Log = LogManager.CreateLogger(nameof(LanDiscoveryBeacon));
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-    };
-
-    private sealed class ProbePacket
-    {
-        public string Type { get; set; } = "";
-        public string Service { get; set; } = "";
-        public string FpPrefix { get; set; } = "";
-        public string Nonce { get; set; } = "";
-    }
-
-    private sealed class ReplyPacket
-    {
-        public string Type { get; set; } = "reply";
-        public string Service { get; set; } = "";
-        public string Name { get; set; } = "";
-        public string Fp { get; set; } = "";
-        public int Port { get; set; }
-        public List<string> Hosts { get; set; } = [];
-        public string Nonce { get; set; } = "";
-    }
-
     private readonly string _service;
     private readonly string _fingerprint;
     private readonly Func<(string Name, int Port, IReadOnlyList<string> LanHosts)> _getAdvertisement;
     private readonly int _discoveryPort;
+    private readonly Action<string, Exception?>? _onWarning;
     private readonly CancellationTokenSource _cts = new();
     private UdpClient? _udp;
     private Task? _listenTask;
@@ -67,12 +40,14 @@ public sealed class LanDiscoveryBeacon : IDisposable
         string service,
         string certificateFingerprint,
         Func<(string Name, int Port, IReadOnlyList<string> LanHosts)> getAdvertisement,
-        int discoveryPort = DefaultPort)
+        int discoveryPort = DefaultPort,
+        Action<string, Exception?>? onWarning = null)
     {
         _service = service;
         _fingerprint = certificateFingerprint.Trim().ToLowerInvariant();
         _getAdvertisement = getAdvertisement;
         _discoveryPort = discoveryPort;
+        _onWarning = onWarning;
     }
 
     public int DiscoveryPort => _discoveryPort;
@@ -100,11 +75,10 @@ public sealed class LanDiscoveryBeacon : IDisposable
 
             _udp = udp;
             _listenTask = Task.Run(() => ListenLoopAsync(udp, _cts.Token));
-            Log.ZLogInformation($"LAN discovery beacon listening on UDP {_discoveryPort} for service {_service}");
         }
         catch (Exception ex)
         {
-            Log.ZLogWarning(ex, $"Could not start LAN discovery beacon on UDP {_discoveryPort}");
+            _onWarning?.Invoke($"Could not start LAN discovery beacon on UDP {_discoveryPort}", ex);
         }
     }
 
@@ -118,29 +92,39 @@ public sealed class LanDiscoveryBeacon : IDisposable
                 if (received.Buffer.Length is < 2 or > 2048)
                     continue;
 
-                var probe = JsonSerializer.Deserialize<ProbePacket>(received.Buffer, JsonOptions);
-                if (probe is null
-                    || !string.Equals(probe.Type, "probe", StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(probe.Service, _service, StringComparison.OrdinalIgnoreCase))
+                var text = Encoding.UTF8.GetString(received.Buffer);
+                var probe = JsonNode.Parse(text) as JsonObject;
+                if (probe is null)
+                    continue;
+
+                var type = probe["type"]?.GetValue<string>() ?? "";
+                var service = probe["service"]?.GetValue<string>() ?? "";
+                if (!string.Equals(type, "probe", StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(service, _service, StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 // Require at least 8 hex chars of certificate fingerprint to match before answering.
-                var fpPrefix = (probe.FpPrefix ?? "").Trim().ToLowerInvariant();
+                var fpPrefix = (probe["fpPrefix"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
                 if (fpPrefix.Length < 8 || !_fingerprint.StartsWith(fpPrefix, StringComparison.Ordinal))
                     continue;
 
+                var nonce = probe["nonce"]?.GetValue<string>() ?? "";
                 var (name, port, lanHosts) = _getAdvertisement();
-                var reply = new ReplyPacket
+                var hostsArray = new JsonArray();
+                foreach (var h in lanHosts)
+                    hostsArray.Add((JsonNode?)JsonValue.Create(h));
+
+                var reply = new JsonObject
                 {
-                    Type = "reply",
-                    Service = _service,
-                    Name = name,
-                    Fp = _fingerprint,
-                    Port = port,
-                    Hosts = lanHosts.ToList(),
-                    Nonce = probe.Nonce ?? "",
+                    ["type"] = "reply",
+                    ["service"] = _service,
+                    ["name"] = name,
+                    ["fp"] = _fingerprint,
+                    ["port"] = port,
+                    ["hosts"] = hostsArray,
+                    ["nonce"] = nonce,
                 };
-                var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(reply, JsonOptions));
+                var bytes = Encoding.UTF8.GetBytes(reply.ToJsonString());
                 await udp.SendAsync(bytes, received.RemoteEndPoint, cancellationToken);
             }
             catch (OperationCanceledException)
@@ -151,9 +135,9 @@ public sealed class LanDiscoveryBeacon : IDisposable
             {
                 break;
             }
-            catch (Exception ex)
+            catch
             {
-                Log.ZLogDebug(ex, $"LAN discovery receive error");
+                // Ignore malformed packets from unrelated network traffic.
             }
         }
     }
@@ -168,14 +152,14 @@ public sealed class LanDiscoveryBeacon : IDisposable
         CancellationToken cancellationToken = default)
     {
         var nonce = Guid.NewGuid().ToString("N")[..12];
-        var probe = new ProbePacket
+        var probe = new JsonObject
         {
-            Type = "probe",
-            Service = service,
-            FpPrefix = fingerprintPrefix.Trim().ToLowerInvariant(),
-            Nonce = nonce,
+            ["type"] = "probe",
+            ["service"] = service,
+            ["fpPrefix"] = fingerprintPrefix.Trim().ToLowerInvariant(),
+            ["nonce"] = nonce,
         };
-        var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(probe, JsonOptions));
+        var payload = Encoding.UTF8.GetBytes(probe.ToJsonString());
 
         using var udp = new UdpClient(AddressFamily.InterNetwork);
         udp.EnableBroadcast = true;
@@ -201,26 +185,45 @@ public sealed class LanDiscoveryBeacon : IDisposable
             try
             {
                 var received = await udp.ReceiveAsync(timeoutCts.Token);
-                var reply = JsonSerializer.Deserialize<ReplyPacket>(received.Buffer, JsonOptions);
-                if (reply is null
-                    || !string.Equals(reply.Type, "reply", StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(reply.Service, service, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(reply.Nonce, nonce, StringComparison.Ordinal))
+                var text = Encoding.UTF8.GetString(received.Buffer);
+                var reply = JsonNode.Parse(text) as JsonObject;
+                if (reply is null)
+                    continue;
+
+                var type = reply["type"]?.GetValue<string>() ?? "";
+                var replyService = reply["service"]?.GetValue<string>() ?? "";
+                var replyNonce = reply["nonce"]?.GetValue<string>() ?? "";
+                if (!string.Equals(type, "reply", StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(replyService, service, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(replyNonce, nonce, StringComparison.Ordinal))
                     continue;
 
                 var hosts = new List<string>();
-                if (reply.Hosts is not null)
-                    hosts.AddRange(reply.Hosts.Where(h => !string.IsNullOrWhiteSpace(h)));
-
-                // Always include the actual responding IP:port as a candidate in case NIC enumeration missed it.
-                if (reply.Port > 0)
+                if (reply["hosts"] is JsonArray hostsArr)
                 {
-                    var senderHost = $"{received.RemoteEndPoint.Address}:{reply.Port}";
+                    foreach (var node in hostsArr)
+                    {
+                        var h = node?.GetValue<string>();
+                        if (!string.IsNullOrWhiteSpace(h))
+                            hosts.Add(h);
+                    }
+                }
+
+                var port = reply["port"]?.GetValue<int>() ?? 0;
+                if (port > 0)
+                {
+                    var senderHost = $"{received.RemoteEndPoint.Address}:{port}";
                     if (!hosts.Contains(senderHost, StringComparer.OrdinalIgnoreCase))
                         hosts.Insert(0, senderHost);
                 }
 
-                return new LanDiscoveryReply(reply.Service, reply.Name, reply.Fp, reply.Port, hosts, reply.Nonce);
+                return new LanDiscoveryReply(
+                    Service: replyService,
+                    Name: reply["name"]?.GetValue<string>() ?? "",
+                    Fingerprint: reply["fp"]?.GetValue<string>() ?? "",
+                    Port: port,
+                    Hosts: hosts,
+                    Nonce: replyNonce);
             }
             catch (OperationCanceledException)
             {
