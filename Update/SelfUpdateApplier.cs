@@ -40,7 +40,9 @@ public static class SelfUpdateApplier
             return false;
         }
 
-        var sourceDir = AppContext.BaseDirectory;
+        var sourceDir = Path.GetDirectoryName(Environment.ProcessPath);
+        if (string.IsNullOrEmpty(sourceDir))
+            sourceDir = AppContext.BaseDirectory;
         var exeName = targetExeName ?? Path.GetFileName(Environment.ProcessPath ?? "");
         int? waitPid = int.TryParse(args[2], out var pid) ? pid : null;
         exitCode = ApplyUpdate(sourceDir, args[1], waitPid, isPayloadFile, exeName, onError, launchUpdatedExe: true);
