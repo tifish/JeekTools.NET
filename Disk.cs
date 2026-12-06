@@ -231,9 +231,9 @@ public static class Disk
             handle,
             IOCTL_STORAGE_QUERY_PROPERTY,
             ref query,
-            Marshal.SizeOf(typeof(STORAGE_PROPERTY_QUERY)),
+            Marshal.SizeOf<STORAGE_PROPERTY_QUERY>(),
             ref desc,
-            Marshal.SizeOf(typeof(STORAGE_DEVICE_DESCRIPTOR_FIXED)),
+            Marshal.SizeOf<STORAGE_DEVICE_DESCRIPTOR_FIXED>(),
             out _,
             IntPtr.Zero
         );
@@ -256,9 +256,9 @@ public static class Disk
             handle,
             IOCTL_STORAGE_QUERY_PROPERTY,
             ref query,
-            Marshal.SizeOf(typeof(STORAGE_PROPERTY_QUERY)),
+            Marshal.SizeOf<STORAGE_PROPERTY_QUERY>(),
             ref desc,
-            Marshal.SizeOf(typeof(DEVICE_SEEK_PENALTY_DESCRIPTOR)),
+            Marshal.SizeOf<DEVICE_SEEK_PENALTY_DESCRIPTOR>(),
             out _,
             IntPtr.Zero
         );
@@ -281,9 +281,9 @@ public static class Disk
             handle,
             IOCTL_STORAGE_QUERY_PROPERTY,
             ref query,
-            Marshal.SizeOf(typeof(STORAGE_PROPERTY_QUERY)),
+            Marshal.SizeOf<STORAGE_PROPERTY_QUERY>(),
             ref desc,
-            Marshal.SizeOf(typeof(DEVICE_TRIM_DESCRIPTOR)),
+            Marshal.SizeOf<DEVICE_TRIM_DESCRIPTOR>(),
             out _,
             IntPtr.Zero
         );

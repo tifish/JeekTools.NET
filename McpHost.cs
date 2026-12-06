@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipes;
 using System.Net;
 using System.Text;
@@ -16,13 +17,8 @@ public sealed class McpHostOptions
     /// <summary>MCP serverInfo.title.</summary>
     public required string ServerTitle { get; init; }
 
-    /// <summary>Object-path engine backing the standard tools. Required when
-    /// <see cref="RegisterStandardTools"/> is true.</summary>
-    public ObjectGraph? Graph { get; init; }
-
-    /// <summary>Registers the built-in debug tools (<c>describe</c>, <c>get_value</c>,
-    /// <c>set_value</c>, <c>invoke</c>, <c>list_members</c>, <c>read_logs</c>).
-    /// Set to false for product surfaces that must expose only explicitly added tools.</summary>
+    /// <summary>Registers the built-in AOT-safe diagnostic tools (<c>describe</c>,
+    /// <c>read_logs</c>). Set to false when you want to register every tool explicitly.</summary>
     public bool RegisterStandardTools { get; init; } = true;
 
     /// <summary>serverInfo.version, e.g. the build number.</summary>
@@ -115,16 +111,23 @@ public sealed class McpHost
         _options = options;
         if (_options.RegisterStandardTools)
         {
-            if (_options.Graph is null)
-                throw new ArgumentException("Graph is required when RegisterStandardTools is true.", nameof(options));
-
             AddTool("describe", DescribeAsync);
-            AddTool("get_value", GetValueAsync);
-            AddTool("set_value", SetValueAsync);
-            AddTool("invoke", InvokeAsync);
-            AddTool("list_members", ListMembersAsync);
             AddTool("read_logs", args => Task.FromResult(ReadLogs(args)));
         }
+    }
+
+    /// <summary>
+    /// Opt-in reflection-based object-graph tools (<c>get_value</c>, <c>set_value</c>,
+    /// <c>invoke</c>, <c>list_members</c>). Not compatible with Native AOT.
+    /// </summary>
+    [RequiresUnreferencedCode("ObjectGraph tools inspect arbitrary runtime types via reflection.")]
+    [RequiresDynamicCode("ObjectGraph tools dynamically convert JSON arguments and invoke members.")]
+    public void RegisterObjectGraphTools(ObjectGraph graph)
+    {
+        AddTool("get_value", args => GetValueAsync(graph, args));
+        AddTool("set_value", args => SetValueAsync(graph, args));
+        AddTool("invoke", args => InvokeAsync(graph, args));
+        AddTool("list_members", args => ListMembersAsync(graph, args));
     }
 
     /// <summary>Registers (or replaces) a tool handler.</summary>
@@ -420,7 +423,7 @@ public sealed class McpHost
         {
             if (item is not JsonObject message)
             {
-                results.Add(RpcError(null, -32600, "Invalid request"));
+                results.Add((JsonNode)RpcError(null, -32600, "Invalid request"));
                 continue;
             }
             if (await HandleMessageAsync(message, cancellationToken) is { } result)
@@ -479,7 +482,7 @@ public sealed class McpHost
         var tools = new JsonArray();
         foreach (var name in _tools.Keys)
         {
-            tools.Add(new JsonObject
+            tools.Add((JsonNode)new JsonObject
             {
                 ["name"] = name,
                 ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
@@ -518,7 +521,7 @@ public sealed class McpHost
             var error = ex is TimeoutException
                 ? "Timed out waiting for the UI thread; the app may be blocked or showing a nested dialog."
                 : ex.ToString();
-            return ToolText(ObjectGraph.Truncate(error, 4000), isError: true);
+            return ToolText(Truncate(error, 4000), isError: true);
         }
     }
 
@@ -534,21 +537,23 @@ public sealed class McpHost
         return ToolText(await OnUiAsync(describe));
     }
 
-    private async Task<JsonObject> GetValueAsync(JsonObject args)
+    [RequiresUnreferencedCode("ObjectGraph inspects arbitrary runtime types via reflection.")]
+    [RequiresDynamicCode("ObjectGraph dynamically formats runtime values.")]
+    private async Task<JsonObject> GetValueAsync(ObjectGraph graph, JsonObject args)
     {
         var path = RequiredString(args, "path");
         var depth = Math.Clamp(args["depth"]?.GetValue<int>() ?? 1, 0, 5);
-        var graph = _options.Graph ?? throw new InvalidOperationException("ObjectGraph is not configured.");
 
         var node = await OnUiAsync(() => ObjectGraph.FormatValue(graph.Resolve(path), depth));
         return ToolText(node?.ToJsonString(PrettyOptions) ?? "null");
     }
 
-    private async Task<JsonObject> SetValueAsync(JsonObject args)
+    [RequiresUnreferencedCode("ObjectGraph inspects arbitrary runtime types via reflection.")]
+    [RequiresDynamicCode("ObjectGraph dynamically converts JSON values.")]
+    private async Task<JsonObject> SetValueAsync(ObjectGraph graph, JsonObject args)
     {
         var path = RequiredString(args, "path");
         var valueNode = args["value"];
-        var graph = _options.Graph ?? throw new InvalidOperationException("ObjectGraph is not configured.");
 
         await OnUiAsync<object?>(() =>
         {
@@ -559,12 +564,13 @@ public sealed class McpHost
         return ToolText($"Set {path}.");
     }
 
-    private async Task<JsonObject> InvokeAsync(JsonObject args)
+    [RequiresUnreferencedCode("ObjectGraph inspects arbitrary runtime types via reflection.")]
+    [RequiresDynamicCode("ObjectGraph dynamically invokes members and converts JSON arguments.")]
+    private async Task<JsonObject> InvokeAsync(ObjectGraph graph, JsonObject args)
     {
         var path = RequiredString(args, "path");
         var callArgs = args["args"] as JsonArray ?? [];
         var depth = Math.Clamp(args["depth"]?.GetValue<int>() ?? 1, 0, 5);
-        var graph = _options.Graph ?? throw new InvalidOperationException("ObjectGraph is not configured.");
 
         var result = await OnUiAsync(() => graph.InvokeMember(path, callArgs));
 
@@ -581,14 +587,15 @@ public sealed class McpHost
         return ToolText(node?.ToJsonString(PrettyOptions) ?? "null");
     }
 
-    private async Task<JsonObject> ListMembersAsync(JsonObject args)
+    [RequiresUnreferencedCode("ObjectGraph inspects arbitrary runtime types via reflection.")]
+    [RequiresDynamicCode("ObjectGraph inspects arbitrary runtime types via reflection.")]
+    private async Task<JsonObject> ListMembersAsync(ObjectGraph graph, JsonObject args)
     {
         var path = RequiredString(args, "path");
-        var graph = _options.Graph ?? throw new InvalidOperationException("ObjectGraph is not configured.");
         return ToolText(await OnUiAsync(() => graph.ListMembers(path)));
     }
 
-    private static JsonObject ReadLogs(JsonObject args)
+    public static JsonObject ReadLogs(JsonObject args)
     {
         var lineCount = Math.Clamp(args["lines"]?.GetValue<int>() ?? 200, 1, 2000);
         var filter = args["filter"]?.GetValue<string>();
@@ -623,6 +630,9 @@ public sealed class McpHost
     public static string RequiredString(JsonObject args, string name) =>
         args[name]?.GetValue<string>()
         ?? throw new InvalidOperationException($"Missing required argument '{name}'.");
+
+    public static string Truncate(string text, int maxLength) =>
+        text.Length <= maxLength ? text : text[..maxLength] + "…";
 
     #endregion
 }

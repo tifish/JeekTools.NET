@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -29,6 +30,8 @@ public sealed class ObjectGraphOptions
 /// reads, writes, and invokes members; converts JSON arguments (including
 /// {"$path": ...} live-object references) and formats results as JSON.
 /// </summary>
+[RequiresUnreferencedCode("ObjectGraph inspects arbitrary runtime types via reflection.")]
+[RequiresDynamicCode("ObjectGraph dynamically converts JSON values and invokes members.")]
 public sealed class ObjectGraph(ObjectGraphOptions options)
 {
     private static readonly JsonSerializerOptions ConvertOptions = new()

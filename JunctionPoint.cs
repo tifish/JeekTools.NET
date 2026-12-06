@@ -237,7 +237,7 @@ public static class JunctionPoint
             reparseDataBuffer.PathBuffer = new byte[0x3ff0];
             Array.Copy(targetDirBytes, reparseDataBuffer.PathBuffer, targetDirBytes.Length);
 
-            var inBufferSize = Marshal.SizeOf(reparseDataBuffer);
+            var inBufferSize = Marshal.SizeOf<REPARSE_DATA_BUFFER>();
             var inBuffer = Marshal.AllocHGlobal(inBufferSize);
 
             try
@@ -292,7 +292,7 @@ public static class JunctionPoint
             reparseDataBuffer.ReparseDataLength = 0;
             reparseDataBuffer.PathBuffer = new byte[0x3ff0];
 
-            var inBufferSize = Marshal.SizeOf(reparseDataBuffer);
+            var inBufferSize = Marshal.SizeOf<REPARSE_DATA_BUFFER>();
             var inBuffer = Marshal.AllocHGlobal(inBufferSize);
             try
             {
@@ -376,7 +376,7 @@ public static class JunctionPoint
 
     private static string? InternalGetTarget(SafeFileHandle handle)
     {
-        var outBufferSize = Marshal.SizeOf(typeof(REPARSE_DATA_BUFFER));
+        var outBufferSize = Marshal.SizeOf<REPARSE_DATA_BUFFER>();
         var outBuffer = Marshal.AllocHGlobal(outBufferSize);
 
         try
@@ -402,8 +402,7 @@ public static class JunctionPoint
                 ThrowLastWin32Error("Unable to get information about junction point.");
             }
 
-            var reparseDataBuffer = (REPARSE_DATA_BUFFER)
-                Marshal.PtrToStructure(outBuffer, typeof(REPARSE_DATA_BUFFER))!;
+            var reparseDataBuffer = Marshal.PtrToStructure<REPARSE_DATA_BUFFER>(outBuffer);
 
             if (reparseDataBuffer.ReparseTag != IO_REPARSE_TAG_MOUNT_POINT)
                 return null;
