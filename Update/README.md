@@ -73,6 +73,8 @@
 </PropertyGroup>
 
 <ItemGroup>
+  <!-- 注入编译时间元数据，供开发版在关于页与托盘提示中展示 -->
+  <AssemblyMetadata Include="BuildTimeUtc" Value="$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))" />
   <ProjectReference Include="path\to\JeekTools.NET\Update\JeekTools.Update.csproj" />
 </ItemGroup>
 ```
