@@ -30,14 +30,45 @@ public sealed class PackageDownloader
         if (sources.Count == 0)
             throw new ArgumentException("At least one download source is required.", nameof(sources));
 
-        var ordered = await _selector.OrderSourcesAsync(sources, cancellationToken).ConfigureAwait(false);
-
         if (Directory.Exists(_options.StagingRoot))
             Directory.Delete(_options.StagingRoot, recursive: true);
         Directory.CreateDirectory(_options.StagingRoot);
 
         var zipPath = Path.Combine(_options.StagingRoot, "update.zip");
         var extractDir = Path.Combine(_options.StagingRoot, "new");
+
+        var winner = await DownloadVerifiedFileAsync(manifest, sources, zipPath, progress, cancellationToken)
+            .ConfigureAwait(false);
+
+        ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
+        TryDeleteFile(zipPath);
+
+        var exePath = Directory.EnumerateFiles(extractDir, _options.AppExeName, SearchOption.AllDirectories).FirstOrDefault()
+            ?? throw new InvalidDataException($"Update archive does not contain {_options.AppExeName}.");
+
+        _options.LogInfo?.Invoke($"Staged update {manifest.DisplayVersion} from {winner.Name}: {exePath}");
+        return (exePath, winner);
+    }
+
+    /// <summary>
+    /// Downloads a single release artifact (ZIP or APK) across ordered sources with idle-timeout
+    /// and slow-mirror fallback, verifies expected size and SHA-256, and remembers the fastest source.
+    /// </summary>
+    public async Task<UpdateSource> DownloadVerifiedFileAsync(
+        ReleaseManifest manifest,
+        IReadOnlyList<UpdateSource> sources,
+        string destinationPath,
+        IProgress<UpdateDownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (sources.Count == 0)
+            throw new ArgumentException("At least one download source is required.", nameof(sources));
+
+        var parentDir = Path.GetDirectoryName(Path.GetFullPath(destinationPath));
+        if (!string.IsNullOrEmpty(parentDir))
+            Directory.CreateDirectory(parentDir);
+
+        var ordered = await _selector.OrderSourcesAsync(sources, cancellationToken).ConfigureAwait(false);
 
         UpdateSource? winner = null;
         UpdateSource? fastestSlowSource = null;
@@ -54,7 +85,7 @@ public sealed class PackageDownloader
             var sourceIndex = ordered.ToList().FindIndex(s => s == source);
             var minSpeed = ordered.Count > 1 && !isSlowRetry ? _options.MinimumDownloadBytesPerSecond : 0;
 
-            TryDeleteFile(zipPath);
+            TryDeleteFile(destinationPath);
             if (isSlowRetry)
             {
                 _options.LogInfo?.Invoke(
@@ -65,7 +96,7 @@ public sealed class PackageDownloader
             {
                 await DownloadFromSourceAsync(
                     source,
-                    zipPath,
+                    destinationPath,
                     manifest.Size,
                     minSpeed,
                     sourceIndex,
@@ -73,13 +104,13 @@ public sealed class PackageDownloader
                     progress,
                     cancellationToken).ConfigureAwait(false);
 
-                await VerifyArchiveAsync(zipPath, manifest, cancellationToken).ConfigureAwait(false);
+                await VerifyArchiveAsync(destinationPath, manifest, cancellationToken).ConfigureAwait(false);
                 winner = source;
                 break;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                TryDeleteFile(zipPath);
+                TryDeleteFile(destinationPath);
                 throw;
             }
             catch (Exception ex)
@@ -96,20 +127,12 @@ public sealed class PackageDownloader
 
         if (winner is null)
         {
-            TryDeleteFile(zipPath);
+            TryDeleteFile(destinationPath);
             throw new IOException("Update download failed from all sources (" + string.Join("; ", errors) + ").");
         }
 
         _selector.RememberPreferred(winner.Name);
-
-        ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
-        TryDeleteFile(zipPath);
-
-        var exePath = Directory.EnumerateFiles(extractDir, _options.AppExeName, SearchOption.AllDirectories).FirstOrDefault()
-            ?? throw new InvalidDataException($"Update archive does not contain {_options.AppExeName}.");
-
-        _options.LogInfo?.Invoke($"Staged update {manifest.DisplayVersion} from {winner.Name}: {exePath}");
-        return (exePath, winner);
+        return winner;
     }
 
     private async Task DownloadFromSourceAsync(
