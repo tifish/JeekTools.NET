@@ -1,0 +1,82 @@
+# 多端同仓（如 Windows 桌面端 + Android 移动端）共用固定 latest Release 模板说明
+# 两个独立 workflow 共用同一个固定标签 `latest`，通过不同的固定文件名避免互相覆盖：
+#   - 桌面端产物：`MyApp-desktop-win-x64.zip` + `desktop-latest.json`
+#   - 移动端产物：`MyApp-android.apk` + `android-latest.json`
+#
+# 关键约定：
+#   1. 两个 workflow 都使用相同的固定 Release 标题和 body（不把单端 changelog 写进 Release body），
+#      单端更新日志存放在各自清单 JSON 的 `notes` 字段中。
+#   2. 同步 CNB 时必须加 `--skip-metadata-if-exists`，防止并发发布时互写元数据冲突；
+#      `sync-cnb-release.py` 已内置并发创建 409/422 兜底复用。
+#   3. 上传资产顺序始终为：安装包在前，清单 JSON 在后。
+#
+# 示例（移动端发布片段，完整示例参考 JeekMusic 的 .github/workflows/mobile.yml）：
+name: Mobile Release Snippet
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GITHUB_REPO: owner/MyApp
+  CNB_REPO: cnb-org/MyApp
+  RELEASE_TAG: latest
+  APK_FILE: MyApp-android.apk
+  MANIFEST_FILE: android-latest.json
+  SCRIPTS_DIR: JeekTools.NET/Update/scripts
+
+jobs:
+  publish-example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Prepare manifest
+        run: |
+          count=$(git rev-list --count HEAD)
+          # 此处假设已构建并复制 APK 到 $APK_FILE，并生成 release-notes.md
+          python3 "$SCRIPTS_DIR/write-update-manifest.py" write \
+            --version "$count" \
+            --display-version "v$count" \
+            --tag "$RELEASE_TAG" \
+            --file "$APK_FILE" \
+            --notes-file release-notes.md \
+            --commit "${{ github.sha }}" \
+            --output "$MANIFEST_FILE"
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: MyApp 最新版
+          body: |
+            本发行版始终保留最新正式版本，不堆积历史版本。
+
+            - Windows 桌面端：`MyApp-desktop-win-x64.zip`
+            - Android 移动端：`MyApp-android.apk`
+            - 国内高速镜像（腾讯 CNB）：<https://cnb.cool/${{ env.CNB_REPO }}/-/releases/tag/${{ env.RELEASE_TAG }}>
+          files: |
+            ${{ env.APK_FILE }}
+            ${{ env.MANIFEST_FILE }}
+          fail_on_unmatched_files: true
+          make_latest: true
+
+      - name: Sync release to CNB
+        continue-on-error: true
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          python3 "$SCRIPTS_DIR/sync-cnb-release.py" \
+            --skip-if-no-token \
+            --skip-metadata-if-exists \
+            --repo "$CNB_REPO" \
+            --tag "$RELEASE_TAG" \
+            --name "MyApp 最新版" \
+            --body "本发行版始终保留最新正式版本，不堆积历史版本。" \
+            --make-latest true \
+            --file "$APK_FILE" \
+            --file "$MANIFEST_FILE"

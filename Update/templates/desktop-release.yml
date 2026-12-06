@@ -1,0 +1,127 @@
+# 标准单端 Windows 桌面应用发布工作流模板（GitHub + 腾讯 CNB 固定 latest）
+# 复制为业务仓库的 .github/workflows/release.yml，替换顶部 env 中的占位符即可使用。
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  GITHUB_REPO: owner/MyApp
+  CNB_REPO: cnb-org/MyApp
+  APP_NAME: MyApp
+  PROJECT_PATH: src/MyApp/MyApp.csproj
+  PACKAGE_FILE: MyApp-win-x64.zip
+  MANIFEST_FILE: latest.json
+  RELEASE_TAG: latest
+  SCRIPTS_DIR: JeekTools.NET/Update/scripts
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 必须 fetch-depth: 0，版本号等于主干完整提交数
+          fetch-depth: 0
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version
+        run: |
+          count=$(git rev-list --count HEAD)
+          echo "VERSION=$count" >> "$GITHUB_ENV"
+          echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: dotnet test -c Release
+
+      - name: Publish
+        run: |
+          # 版本号统一写入 Major 段（N.0.0），本地开发版默认为 0.0.0
+          dotnet publish "$PROJECT_PATH" -c Release -r win-x64 \
+            -p:AppVersion=${{ env.VERSION }}.0.0 -o "publish/$APP_NAME"
+          rm -f "publish/$APP_NAME"/*.pdb
+
+      - name: Package
+        run: |
+          cd publish
+          7z a -tzip "../$PACKAGE_FILE" "$APP_NAME" > /dev/null
+          cd ..
+
+      - name: Release notes and manifest
+        if: env.PUBLISH == 'true'
+        run: |
+          last=$(python "$SCRIPTS_DIR/write-update-manifest.py" read-commit \
+            --url "https://github.com/$GITHUB_REPO/releases/download/$RELEASE_TAG/$MANIFEST_FILE" \
+            --url "https://cnb.cool/$CNB_REPO/-/releases/download/$RELEASE_TAG/$MANIFEST_FILE" || true)
+          if [ -n "$last" ] && git cat-file -e "${last}^{commit}" 2>/dev/null && [ "$last" != "${{ github.sha }}" ]; then
+            range="$last..HEAD"
+          else
+            range="-20"
+          fi
+          git log --no-merges --pretty='- %s' $range > release-notes.md
+          python "$SCRIPTS_DIR/write-update-manifest.py" write \
+            --version "$VERSION" \
+            --display-version "$DISPLAY_VERSION" \
+            --tag "$RELEASE_TAG" \
+            --file "$PACKAGE_FILE" \
+            --notes-file release-notes.md \
+            --commit "${{ github.sha }}" \
+            --output "$MANIFEST_FILE"
+
+      - name: Publish GitHub fixed latest release
+        if: env.PUBLISH == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.APP_NAME }} 最新版
+          body: |
+            本发行版始终保留最新正式版本，不堆积历史版本。
+
+            - 下载 `${{ env.PACKAGE_FILE }}` 解压运行。
+            - 国内高速镜像（腾讯 CNB）：<https://cnb.cool/${{ env.CNB_REPO }}/-/releases/tag/${{ env.RELEASE_TAG }}>
+          # 先传安装包、再传清单，确保客户端读到新清单时安装包已更新
+          files: |
+            ${{ env.PACKAGE_FILE }}
+            ${{ env.MANIFEST_FILE }}
+          fail_on_unmatched_files: true
+          make_latest: true
+
+      - name: Sync release to CNB
+        if: env.PUBLISH == 'true'
+        continue-on-error: true
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          python "$SCRIPTS_DIR/sync-cnb-release.py" \
+            --skip-if-no-token \
+            --skip-metadata-if-exists \
+            --repo "$CNB_REPO" \
+            --tag "$RELEASE_TAG" \
+            --name "$APP_NAME 最新版" \
+            --body "本发行版始终保留最新正式版本，不堆积历史版本。" \
+            --make-latest true \
+            --file "$PACKAGE_FILE" \
+            --file "$MANIFEST_FILE"
