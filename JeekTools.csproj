@@ -5,10 +5,11 @@
     <Nullable>enable</Nullable>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Sync\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Sync\**;Update\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="Sync\JeekTools.Sync.csproj" />
+    <ProjectReference Include="Update\JeekTools.Update.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="JeekRemoteManager.Tests" />
