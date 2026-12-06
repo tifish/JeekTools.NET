@@ -1,6 +1,6 @@
 # JeekTools.Update — 统一版本管理、发布与自动更新标准
 
-`JeekTools.Update` 是零外部 NuGet 依赖、支持 `net10.0` 与 Native AOT（`<IsAotCompatible>true</IsAotCompatible>`）的公共更新库，同时提供标准的发布脚本与 GitHub Actions 模板，供所有桌面/移动端项目统一参考与复用。
+`JeekTools.Update` 是支持 `net10.0` 与 Native AOT（`<IsAotCompatible>true</IsAotCompatible>`）的公共更新与配套扫码下载库（仅内置纯托管 `Net.Codecrete.QrCodeGenerator` 用于生成二维码 PNG），同时提供标准的发布脚本与 GitHub Actions 模板，供所有桌面/移动端项目统一参考与复用。
 
 ---
 
@@ -123,6 +123,26 @@ if (check is not null)
     client.LaunchApplyUpdate(stagedExe, AppContext.BaseDirectory);
     Environment.Exit(0);
 }
+```
+
+### 4. 配套手机端（Android）测速选源与扫码下载二维码
+桌面端如需提供“扫码下载手机端”按钮，可直接使用 `CompanionDownloadResolver`：
+
+```csharp
+using JeekTools.Update;
+
+var resolver = new CompanionDownloadResolver(
+    UpdateSources.ForGitHubAndCnb(
+        githubRepo: "owner/MyApp",
+        cnbRepo: "cnb-org/MyApp",
+        releaseTag: "latest",
+        manifestFileName: "android-latest.json",
+        packageFileName: "MyApp-android.apk"),
+    userAgent: "MyApp-Desktop/1");
+
+// 实时上报 CNB / GitHub 测速进展，测完自动返回更快源和二维码 PNG
+var resolution = await resolver.ResolveAsync(progress, probe: true, ct);
+byte[] qrPng = resolution.EncodeRecommendedQrPng();
 ```
 
 ---

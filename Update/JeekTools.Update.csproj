@@ -7,4 +7,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>JeekTools.Update</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Net.Codecrete.QrCodeGenerator" Version="3.2.1" />
+  </ItemGroup>
 </Project>
