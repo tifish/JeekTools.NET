@@ -49,6 +49,8 @@ public static class SelfUpdateApplier
         return true;
     }
 
+    private static readonly string[] ObsoleteRuntimeDirectories = ["Runtime", "lib", "runtimes", "ref"];
+
     public static int ApplyUpdate(
         string sourceDir,
         string targetAppDir,
@@ -56,7 +58,8 @@ public static class SelfUpdateApplier
         Func<string, bool>? isPayloadFile = null,
         string? targetExeName = null,
         Action<string, Exception?>? onError = null,
-        bool launchUpdatedExe = true)
+        bool launchUpdatedExe = true,
+        bool cleanObsoleteRuntimeFiles = true)
     {
         try
         {
@@ -67,6 +70,7 @@ public static class SelfUpdateApplier
             }
 
             var filter = isPayloadFile ?? IsDefaultPayloadFile;
+            var copiedRelativePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
             {
                 var rel = Path.GetRelativePath(sourceDir, file);
@@ -90,7 +94,12 @@ public static class SelfUpdateApplier
                         Thread.Sleep(250);
                     }
                 }
+
+                copiedRelativePaths.Add(NormalizeRelativePath(rel));
             }
+
+            if (cleanObsoleteRuntimeFiles && copiedRelativePaths.Count > 0)
+                CleanObsoleteRuntimeArtifacts(targetAppDir, copiedRelativePaths, filter);
 
             if (launchUpdatedExe && !string.IsNullOrWhiteSpace(targetExeName))
             {
@@ -111,6 +120,176 @@ public static class SelfUpdateApplier
         {
             onError?.Invoke("Failed to apply update files.", ex);
             return 1;
+        }
+    }
+
+    internal static void CleanObsoleteRuntimeArtifacts(
+        string targetAppDir,
+        HashSet<string> copiedRelativePaths,
+        Func<string, bool> isPayloadFile)
+    {
+        if (!Directory.Exists(targetAppDir))
+            return;
+
+        // 1. Remove obsolete managed runtime folders (Runtime/, lib/, runtimes/, ref/)
+        //    when the new release no longer ships anything inside them.
+        foreach (var dirName in ObsoleteRuntimeDirectories)
+        {
+            var prefix = dirName + "/";
+            if (!isPayloadFile(prefix) || HasPrefix(copiedRelativePaths, prefix))
+                continue;
+
+            var dirPath = Path.Combine(targetAppDir, dirName);
+            if (Directory.Exists(dirPath))
+                TryDeleteDirectoryBestEffort(dirPath);
+        }
+
+        // 2. Remove obsolete top-level managed/updater artifacts not present in the new release.
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(targetAppDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                var fileName = Path.GetFileName(file);
+                if (copiedRelativePaths.Contains(fileName)
+                    || !isPayloadFile(fileName)
+                    || !IsObsoleteRootArtifact(fileName))
+                {
+                    continue;
+                }
+
+                TryDeleteFileBestEffort(file);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup.
+        }
+
+        // 3. Remove legacy Scripts/AutoUpdate.ps1 (used by pre-JeekTools.Update JeekLauncher).
+        const string legacyScriptsUpdater = "Scripts/AutoUpdate.ps1";
+        if (!copiedRelativePaths.Contains(legacyScriptsUpdater) && isPayloadFile(legacyScriptsUpdater))
+        {
+            var scriptsDir = Path.Combine(targetAppDir, "Scripts");
+            var scriptPath = Path.Combine(scriptsDir, "AutoUpdate.ps1");
+            if (File.Exists(scriptPath))
+            {
+                TryDeleteFileBestEffort(scriptPath);
+                TryDeleteEmptyDirectoryBestEffort(scriptsDir);
+            }
+        }
+
+        // 4. Remove obsolete satellite resource DLLs (*.resources.dll) in culture folders
+        //    (e.g. zh-Hans/, ja/, fr/) and prune emptied culture folders.
+        try
+        {
+            foreach (var subDir in Directory.EnumerateDirectories(targetAppDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                var dirName = Path.GetFileName(subDir);
+                if (string.IsNullOrEmpty(dirName) || !isPayloadFile(dirName + "/"))
+                    continue;
+
+                if (Directory.EnumerateDirectories(subDir).Any())
+                    continue;
+
+                var files = Directory.GetFiles(subDir);
+                if (files.Length == 0
+                    || !files.All(f => f.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                foreach (var file in files)
+                {
+                    var rel = NormalizeRelativePath(Path.GetRelativePath(targetAppDir, file));
+                    if (!copiedRelativePaths.Contains(rel) && isPayloadFile(rel))
+                        TryDeleteFileBestEffort(file);
+                }
+
+                TryDeleteEmptyDirectoryBestEffort(subDir);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup.
+        }
+    }
+
+    private static string NormalizeRelativePath(string relativePath) =>
+        relativePath.Replace('\\', '/').TrimStart('/');
+
+    private static bool HasPrefix(HashSet<string> paths, string prefix)
+    {
+        foreach (var path in paths)
+        {
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsObsoleteRootArtifact(string fileName) =>
+        fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+        || fileName.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)
+        || fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
+        || fileName.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)
+        || fileName.EndsWith(".runtimeconfig.dev.json", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("AutoUpdate.ps1", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("version.txt", StringComparison.OrdinalIgnoreCase);
+
+    private static void TryDeleteFileBestEffort(string path)
+    {
+        try
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup; never fail the update on a locked legacy file.
+        }
+    }
+
+    private static void TryDeleteEmptyDirectoryBestEffort(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
+                Directory.Delete(path, recursive: false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup.
+        }
+    }
+
+    private static void TryDeleteDirectoryBestEffort(string path)
+    {
+        try
+        {
+            Directory.Delete(path, recursive: true);
+            return;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Fall through to per-file best-effort cleanup when a single file inside is locked.
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                TryDeleteFileBestEffort(file);
+
+            foreach (var dir in Directory.EnumerateDirectories(path, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(static d => d.Length))
+            {
+                TryDeleteEmptyDirectoryBestEffort(dir);
+            }
+
+            TryDeleteEmptyDirectoryBestEffort(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup.
         }
     }
 
