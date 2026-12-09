@@ -28,6 +28,11 @@ public class GitRepository
     public string LastError { get; private set; } = "";
 
     /// <summary>
+    /// 最近一次命令的退出代码；进程没能启动、超时或被取消时为 -1。
+    /// </summary>
+    public int LastExitCode { get; private set; } = -1;
+
+    /// <summary>
     /// 最近一次命令的失败是否属于“连不上远端”：网络类错误，或联网命令整体超时被强杀。
     /// 用于跳过同一台远端主机上的其它库，避免每个库都白等一遍超时。
     /// </summary>
@@ -48,6 +53,7 @@ public class GitRepository
         catch (OperationCanceledException)
         {
             LastError = "Git 操作已取消。";
+            LastExitCode = -1;
             LastErrorIsRemoteUnreachable = false;
             return false;
         }
@@ -71,6 +77,7 @@ public class GitRepository
         catch (OperationCanceledException)
         {
             LastError = "Git 操作已取消。";
+            LastExitCode = -1;
             LastErrorIsRemoteUnreachable = false;
             return false;
         }
@@ -89,6 +96,7 @@ public class GitRepository
     {
         LastOutput = "";
         LastError = "";
+        LastExitCode = -1;
         LastErrorIsRemoteUnreachable = false;
 
         var startInfo = new ProcessStartInfo
@@ -167,6 +175,7 @@ public class GitRepository
 
         LastOutput = await outputTask;
         var standardError = await errorTask;
+        LastExitCode = process.ExitCode;
 
         if (process.ExitCode == 0)
             return true;
@@ -299,8 +308,22 @@ public class GitRepository
 
     public Task<bool> UpdateSubmodules(CancellationToken cancellationToken = default)
     {
+        return UpdateSubmodules([], cancellationToken);
+    }
+
+    /// <summary>
+    /// 把子模块检出到父库记录的提交。paths 为空时更新全部子模块。
+    /// </summary>
+    public Task<bool> UpdateSubmodules(
+        IReadOnlyCollection<string> paths,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var pathArguments =
+            paths.Count == 0 ? "" : " -- " + string.Join(" ", paths.Select(QuoteArgument));
         return RunGitCommand(
-            "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 submodule update --init --recursive --progress",
+            "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 submodule update --init --recursive --progress"
+                + pathArguments,
             NetworkCommandTimeout,
             cancellationToken,
             retryCount: 1,
@@ -468,6 +491,141 @@ public class GitRepository
         }
 
         return statusList;
+    }
+
+    /// <summary>
+    /// git status --porcelain=v2 的一项。
+    /// </summary>
+    /// <param name="Path">相对仓库根目录的路径。</param>
+    /// <param name="Xy">暂存区和工作区状态，未修改用 '.' 表示，未跟踪文件为 "??"。</param>
+    /// <param name="SubmoduleState">非子模块为 "N..."；子模块为 "S" 加上 C（提交变化）、M（有已跟踪修改）、U（有未跟踪文件），没有的位置用 '.'。</param>
+    /// <param name="IndexCommit">暂存区里记录的对象，对子模块来说就是父库记录的子模块提交。</param>
+    public readonly record struct GitStatusEntry(
+        string Path,
+        string Xy,
+        string SubmoduleState,
+        string IndexCommit
+    )
+    {
+        /// <summary>
+        /// 子模块只是检出的提交与父库记录不同：没有暂存，子模块内也没有修改和未跟踪文件。
+        /// git stash 不处理这种变化，需要单独判断。
+        /// </summary>
+        public bool IsSubmoduleCommitChangeOnly => Xy == ".M" && SubmoduleState == "SC..";
+    }
+
+    /// <summary>
+    /// 读取包含子模块细节的工作区状态。失败返回 null，错误信息在 LastError。
+    /// </summary>
+    public async Task<GitStatusEntry[]?> GetStatusEntries(
+        CancellationToken cancellationToken = default
+    )
+    {
+        var success = await RunGitCommand(
+            "status --porcelain=v2 -z --untracked-files=all --ignore-submodules=none",
+            QuickCommandTimeout,
+            cancellationToken
+        );
+        if (!success)
+            return null;
+
+        return ParseStatusEntries(LastOutput);
+    }
+
+    private static GitStatusEntry[] ParseStatusEntries(string output)
+    {
+        var entries = new List<GitStatusEntry>();
+        var tokens = output.Split('\0');
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var token = tokens[i];
+            if (token.Length < 3)
+                continue;
+
+            switch (token[0])
+            {
+                // 1 XY sub mH mI mW hH hI path
+                case '1':
+                {
+                    var fields = token.Split(' ', 9);
+                    if (fields.Length == 9)
+                        entries.Add(new(fields[8], fields[1], fields[2], fields[7]));
+                    break;
+                }
+                // 2 XY sub mH mI mW hH hI Xscore path，后面跟一个 NUL 分隔的原路径
+                case '2':
+                {
+                    var fields = token.Split(' ', 10);
+                    if (fields.Length == 10)
+                        entries.Add(new(fields[9], fields[1], fields[2], fields[7]));
+                    i++;
+                    break;
+                }
+                // u XY sub m1 m2 m3 mW h1 h2 h3 path
+                case 'u':
+                {
+                    var fields = token.Split(' ', 11);
+                    if (fields.Length == 11)
+                        entries.Add(new(fields[10], fields[1], fields[2], ""));
+                    break;
+                }
+                case '?':
+                    entries.Add(new(token[2..], "??", "N...", ""));
+                    break;
+            }
+        }
+
+        return [.. entries];
+    }
+
+    /// <summary>
+    /// 判断子模块当前检出的提交是否落后于父库记录的提交（检出提交是记录提交的祖先，或子模块本地还没有记录提交）。
+    /// 返回 null 表示无法判断，错误信息在 LastError。
+    /// </summary>
+    public async Task<bool?> IsSubmoduleBehind(
+        string submodulePath,
+        string recordedCommit,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var pathArgument = QuoteArgument(submodulePath);
+
+        // 子模块本地还没有父库记录的提交，说明它从没拿到过这次更新，只可能是落后。
+        if (
+            !await RunGitCommand(
+                $"-C {pathArgument} rev-parse --verify --quiet {recordedCommit}^{{commit}}",
+                QuickCommandTimeout,
+                cancellationToken
+            )
+        )
+        {
+            if (LastExitCode != 1)
+                return null;
+
+            LastError = "";
+            return true;
+        }
+
+        if (
+            await RunGitCommand(
+                $"-C {pathArgument} merge-base --is-ancestor HEAD {recordedCommit}",
+                QuickCommandTimeout,
+                cancellationToken
+            )
+        )
+            return true;
+
+        // 退出代码 1 表示不是祖先，属于正常结果，不当作错误。
+        if (LastExitCode != 1)
+            return null;
+
+        LastError = "";
+        return false;
+    }
+
+    private static string QuoteArgument(string argument)
+    {
+        return $"\"{argument}\"";
     }
 
     public Task<bool> Push(CancellationToken cancellationToken = default)
