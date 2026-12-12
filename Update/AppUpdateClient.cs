@@ -54,19 +54,24 @@ public sealed class AppUpdateClient
         if (!allowDevCheck && UpdateVersion.IsDevVersion(localVersion))
             return null;
 
-        var (manifest, manifestSource) = await ManifestClient.FetchLatestAsync(
-            _options.Sources,
-            _createClient,
-            _options.UserAgent,
-            _options.ManifestTimeout,
-            _options.NewerManifestGraceWindow,
-            cancellationToken).ConfigureAwait(false);
+        var (manifest, manifestSource) = await FetchManifestAsync(cancellationToken).ConfigureAwait(false);
 
         if (manifest.Version <= localVersion)
             return null;
 
         return new UpdateCheckResult(manifest, manifestSource, _options.Sources);
     }
+
+    /// <summary>Read-only connectivity probe, independent of local version and install eligibility.</summary>
+    public Task<(ReleaseManifest Manifest, UpdateSource Source)> FetchManifestAsync(CancellationToken cancellationToken = default)
+        => ManifestClient.FetchLatestAsync(
+            _options.Sources,
+            _createClient,
+            _options.UserAgent,
+            _options.ManifestTimeout,
+            _options.NewerManifestGraceWindow,
+            cancellationToken,
+            _options.ManifestRetryDelays);
 
     /// <summary>
     /// Downloads the update package using the fastest source (with automatic fallback),

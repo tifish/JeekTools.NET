@@ -120,6 +120,9 @@ public sealed class UpdateOptions
 
     public TimeSpan ManifestTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>Per-source delays before successive retries of transient manifest failures.</summary>
+    public IReadOnlyList<TimeSpan> ManifestRetryDelays { get; init; } = [];
+
     /// <summary>
     /// After the first valid manifest arrives, wait briefly for remaining sources so a
     /// slightly fresher mirror (e.g. during post-release sync) can win without slowing down checks.

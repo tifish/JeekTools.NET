@@ -51,14 +51,15 @@ public static class ManifestClient
         string userAgent,
         TimeSpan timeout,
         TimeSpan newerGraceWindow,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<TimeSpan>? retryDelays = null)
     {
         if (sources.Count == 0)
             throw new ArgumentException("At least one update source is required.", nameof(sources));
 
         using var overallCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var pending = sources
-            .Select(source => FetchOneAsync(source, createClient, userAgent, timeout, overallCts.Token))
+            .Select(source => FetchSourceAsync(source, createClient, userAgent, timeout, retryDelays, overallCts.Token))
             .ToList();
 
         (ReleaseManifest Manifest, UpdateSource Source)? best = null;
@@ -104,17 +105,40 @@ public static class ManifestClient
             overallCts.Cancel();
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (best is not null)
             return best.Value;
 
-        cancellationToken.ThrowIfCancellationRequested();
         throw new HttpRequestException(
             errors.Count > 0
                 ? "Failed to fetch release manifest from all sources (" + string.Join("; ", errors) + ")."
                 : "Failed to fetch release manifest from all sources.");
     }
 
-    private sealed record FetchOutcome(UpdateSource Source, ReleaseManifest? Manifest, string? Error);
+    private sealed record FetchOutcome(UpdateSource Source, ReleaseManifest? Manifest, string? Error, bool Transient = false);
+
+    private static async Task<FetchOutcome> FetchSourceAsync(
+        UpdateSource source, Func<HttpClient> createClient, string userAgent,
+        TimeSpan timeout, IReadOnlyList<TimeSpan>? retryDelays, CancellationToken cancellationToken)
+    {
+        var outcome = await FetchOneAsync(source, createClient, userAgent, timeout, cancellationToken).ConfigureAwait(false);
+        if (!outcome.Transient || retryDelays is not { Count: > 0 })
+            return outcome;
+
+        var errors = new List<string?> { outcome.Error };
+        foreach (var delay in retryDelays)
+        {
+            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            outcome = await FetchOneAsync(source, createClient, userAgent, timeout, cancellationToken).ConfigureAwait(false);
+            if (outcome.Error is null)
+                return outcome;
+
+            errors.Add(outcome.Error);
+            if (!outcome.Transient)
+                break;
+        }
+        return outcome with { Error = string.Join(" -> ", errors) };
+    }
 
     private static async Task<FetchOutcome> FetchOneAsync(
         UpdateSource source,
@@ -132,7 +156,8 @@ public static class ManifestClient
 
             using var response = await client.GetAsync(source.ManifestUrl, cts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
-                return new FetchOutcome(source, null, $"HTTP {(int)response.StatusCode}");
+                return new FetchOutcome(source, null, $"HTTP {(int)response.StatusCode}",
+                    (int)response.StatusCode is 408 or 500 or 502 or 503 or 504);
 
             var json = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
             return new FetchOutcome(source, Parse(json), null);
@@ -143,11 +168,25 @@ public static class ManifestClient
         }
         catch (OperationCanceledException)
         {
-            return new FetchOutcome(source, null, "timeout");
+            return new FetchOutcome(source, null, "timeout", true);
+        }
+        catch (HttpRequestException ex)
+        {
+            // Exception messages may contain proxy credentials or signed redirect URLs.
+            var root = ex.GetBaseException();
+            var detail = root switch
+            {
+                System.Net.Sockets.SocketException socket => socket.SocketErrorCode.ToString(),
+                _ => root.GetType().Name,
+            };
+            return new FetchOutcome(source, null, $"{ex.HttpRequestError} ({detail})",
+                ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError
+                    or HttpRequestError.SecureConnectionError or HttpRequestError.ResponseEnded
+                    or HttpRequestError.Unknown);
         }
         catch (Exception ex)
         {
-            return new FetchOutcome(source, null, ex.Message);
+            return new FetchOutcome(source, null, ex.GetType().Name);
         }
     }
 
