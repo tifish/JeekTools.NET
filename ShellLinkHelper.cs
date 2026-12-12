@@ -12,6 +12,8 @@ public readonly record struct ShellLinkTarget(string? TargetPath, string? Argume
 public static unsafe partial class ShellLinkHelper
 {
     private const uint ClsctxInprocServer = 0x1;
+    private const uint CoInitMultithreaded = 0x0;
+    private const int CoENotInitialized = unchecked((int)0x800401F0);
     private const uint StgmRead = 0x0;
     private const uint SlgpRawPath = 0x4;
 
@@ -27,6 +29,12 @@ public static unsafe partial class ShellLinkHelper
         uint dwClsContext,
         in Guid riid,
         out nint ppv);
+
+    [LibraryImport("ole32.dll")]
+    private static partial int CoInitializeEx(nint pvReserved, uint dwCoInit);
+
+    [LibraryImport("ole32.dll")]
+    private static partial void CoUninitialize();
 
     [GeneratedComInterface]
     [Guid("000214F9-0000-0000-C000-000000000046")]
@@ -88,14 +96,38 @@ public static unsafe partial class ShellLinkHelper
         int GetCurFile(out nint ppszFileName);
     }
 
-    private static IShellLinkW? CreateShellLink()
+    private static IShellLinkW? CreateShellLink(out bool shouldUninitializeCom)
     {
+        shouldUninitializeCom = false;
         var hr = CoCreateInstance(ClsidShellLink, 0, ClsctxInprocServer, IidIShellLinkW, out var ptr);
+        if (hr == CoENotInitialized)
+        {
+            var initHr = CoInitializeEx(0, CoInitMultithreaded);
+            shouldUninitializeCom = initHr is 0 or 1;
+            hr = CoCreateInstance(ClsidShellLink, 0, ClsctxInprocServer, IidIShellLinkW, out ptr);
+        }
+
         if (hr < 0 || ptr == 0)
+        {
+            if (shouldUninitializeCom)
+            {
+                CoUninitialize();
+                shouldUninitializeCom = false;
+            }
             return null;
+        }
         try
         {
             return (IShellLinkW)ComWrappers.GetOrCreateObjectForComInstance(ptr, CreateObjectFlags.UniqueInstance);
+        }
+        catch
+        {
+            if (shouldUninitializeCom)
+            {
+                CoUninitialize();
+                shouldUninitializeCom = false;
+            }
+            throw;
         }
         finally
         {
@@ -105,9 +137,10 @@ public static unsafe partial class ShellLinkHelper
 
     public static ShellLinkTarget Resolve(string lnkPath)
     {
+        var shouldUninitializeCom = false;
         try
         {
-            var link = CreateShellLink();
+            var link = CreateShellLink(out shouldUninitializeCom);
             if (link is not IPersistFile persistFile)
                 return default;
 
@@ -129,6 +162,11 @@ public static unsafe partial class ShellLinkHelper
         {
             return default;
         }
+        finally
+        {
+            if (shouldUninitializeCom)
+                CoUninitialize();
+        }
     }
 
     public static void Create(string lnkPath, string targetPath, string? arguments = null, string? workingDirectory = null, string? description = null)
@@ -137,20 +175,29 @@ public static unsafe partial class ShellLinkHelper
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        var link = CreateShellLink() ?? throw new COMException("Failed to create IShellLinkW COM instance.");
-        if (link is not IPersistFile persistFile)
-            throw new COMException("IShellLinkW instance does not implement IPersistFile.");
+        var link = CreateShellLink(out var shouldUninitializeCom)
+            ?? throw new COMException("Failed to create IShellLinkW COM instance.");
+        try
+        {
+            if (link is not IPersistFile persistFile)
+                throw new COMException("IShellLinkW instance does not implement IPersistFile.");
 
-        Marshal.ThrowExceptionForHR(link.SetPath(targetPath));
-        if (!string.IsNullOrEmpty(arguments))
-            Marshal.ThrowExceptionForHR(link.SetArguments(arguments));
-        var workDir = workingDirectory ?? Path.GetDirectoryName(targetPath);
-        if (!string.IsNullOrEmpty(workDir))
-            Marshal.ThrowExceptionForHR(link.SetWorkingDirectory(workDir));
-        if (!string.IsNullOrEmpty(description))
-            Marshal.ThrowExceptionForHR(link.SetDescription(description));
+            Marshal.ThrowExceptionForHR(link.SetPath(targetPath));
+            if (!string.IsNullOrEmpty(arguments))
+                Marshal.ThrowExceptionForHR(link.SetArguments(arguments));
+            var workDir = workingDirectory ?? Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(workDir))
+                Marshal.ThrowExceptionForHR(link.SetWorkingDirectory(workDir));
+            if (!string.IsNullOrEmpty(description))
+                Marshal.ThrowExceptionForHR(link.SetDescription(description));
 
-        Marshal.ThrowExceptionForHR(persistFile.Save(lnkPath, true));
+            Marshal.ThrowExceptionForHR(persistFile.Save(lnkPath, true));
+        }
+        finally
+        {
+            if (shouldUninitializeCom)
+                CoUninitialize();
+        }
     }
 
     private delegate int ReadBufferFn(char* buffer, int length);
