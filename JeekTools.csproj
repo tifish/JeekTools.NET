@@ -7,7 +7,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Sync\**;Update\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Sync\**;Update\**;Mcp.Adapter\**;Agents\**;Agents.Windows\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="Sync\JeekTools.Sync.csproj" />
