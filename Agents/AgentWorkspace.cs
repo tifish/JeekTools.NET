@@ -101,6 +101,11 @@ public sealed partial class McpConfigManager
                 ApplyJsonRootSettings(target, root, server);
                 WriteJson(path, root);
             }
+            else if (target.Format == ConfigFormat.CordisPatch)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, CordisPatch.Build(server, "\n"), Utf8);
+            }
             else
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);

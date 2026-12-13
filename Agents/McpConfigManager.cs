@@ -143,6 +143,10 @@ public sealed partial class McpConfigManager
                 if (root?[target.JsonRootKey!] is not JsonObject servers || servers[serverName] is null)
                     return false;
             }
+            else if (target.Format == ConfigFormat.CordisPatch)
+            {
+                if (!CordisPatch.HasLink(path, serverName)) return false;
+            }
             else if (!ReadTextOrEmpty(path).Contains(
                          $"[mcp_servers.{serverName}]",
                          StringComparison.Ordinal))
@@ -214,6 +218,13 @@ public sealed partial class McpConfigManager
                 if (tidyFolder && !File.Exists(path))
                     TryDeleteEmptyFolder(path);
             }
+        }
+        else if (target.Format == ConfigFormat.CordisPatch)
+        {
+            if (!selected && !File.Exists(path)) return;
+            CordisPatch.Update(path, server, selected, preserveFile);
+            if (!selected && tidyFolder && !File.Exists(path))
+                TryDeleteEmptyFolder(path);
         }
         else if (selected)
             UpsertTomlBlock(path, marker, BuildTomlEntry(target, server));
@@ -349,6 +360,9 @@ public sealed partial class McpConfigManager
             var root = ParseJsonObject(path);
             return root?[target.JsonRootKey!] is JsonObject servers && servers[serverName] is not null;
         }
+
+        if (target.Format == ConfigFormat.CordisPatch)
+            return CordisPatch.HasLink(path, serverName);
 
         return ReadTextOrEmpty(path).Contains(
             $"[mcp_servers.{serverName}]",

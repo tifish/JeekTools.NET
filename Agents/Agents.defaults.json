@@ -248,6 +248,67 @@
       ]
     },
     {
+      "Id": "deepseek-harness",
+      "DisplayName": "DeepSeek Harness",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "dsh.exe",
+              "dsh.cmd"
+            ],
+            "Strategy": "node-global"
+          },
+          "Launch": {
+            "Arguments": [
+              "web",
+              "--port",
+              "0"
+            ],
+            "CordisPatchTarget": "deepseek-harness"
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "npm install -g @deepseek-ai/dsh",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "npm install -g @deepseek-ai/dsh"
+            ]
+          }
+        },
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "Probe": {
+            "Schemes": [
+              "dsh"
+            ]
+          },
+          "Launch": {
+            "DeepLink": "dsh://open"
+          },
+          "Install": {
+            "Kind": "DownloadPage",
+            "DownloadUrl": "https://deepseek.com/download/"
+          },
+          "SupportsWorkspace": false,
+          "SupportsNewConversation": false
+        }
+      ]
+    },
+    {
       "Id": "copilot",
       "DisplayName": "GitHub Copilot",
       "Surfaces": [
@@ -523,6 +584,12 @@
       "SupportsApprovalMode": true
     },
     {
+      "Id": "deepseek-harness",
+      "Label": "DeepSeek Harness",
+      "Format": "CordisPatch",
+      "Path": ".dsh/mcp.patch.yml"
+    },
+    {
       "Id": "grok",
       "Label": "Grok CLI",
       "Format": "Toml",
@@ -579,6 +646,12 @@
       "Format": "Toml",
       "Path": "%CODEX_HOME%/config.toml",
       "SupportsApprovalMode": true
+    },
+    {
+      "Id": "deepseek-harness",
+      "Label": "DeepSeek Harness",
+      "Format": "CordisPatch",
+      "Strategy": "dsh-home"
     },
     {
       "Id": "copilot",

@@ -13,6 +13,7 @@ public static class McpConfigCatalog
         Json,
         /// <summary>TOML <c>[mcp_servers.&lt;name&gt;]</c> table.</summary>
         Toml,
+        CordisPatch,
     }
 
     public enum JsonEntryStyle
@@ -137,7 +138,7 @@ public static class McpConfigCatalog
                 .ToArray();
 
         /// <summary>
-        /// Projects this global target onto <see cref="Target"/> so JSON/TOML entry builders and
+        /// Projects this global target onto <see cref="Target"/> so entry builders and
         /// root-setting helpers stay shared with project configs.
         /// </summary>
         internal Target AsTarget() => new(
@@ -172,13 +173,14 @@ public static class McpConfigCatalog
         }
 
         static string? RootKey(McpTargetConfig item) =>
-            item.Format == ConfigFormat.Toml ? null : item.JsonRootKey ?? "mcpServers";
+            item.Format is ConfigFormat.Toml or ConfigFormat.CordisPatch ? null : item.JsonRootKey ?? "mcpServers";
 
         static GlobalTarget Global(McpTargetConfig item)
         {
             Func<GlobalConfigEnvironment, IReadOnlyList<string>> resolve = item switch
             {
                 { Path: { Length: > 0 } path } => env => [ExpandGlobalPath(env, path)],
+                { Strategy: "dsh-home" } => env => [ExpandGlobalPath(env, "%DSH_HOME%/cordis.patch.yml")],
                 { Strategy: "claude-desktop-msix" } => env => [ResolveClaudeDesktopConfigPath(env)],
                 { Strategy: "t3-code-antigravity" } => ResolveT3AntigravityConfigPaths,
                 _ => throw new ArgumentException($"Missing global path or strategy for {item.Id}.")
@@ -204,6 +206,7 @@ public static class McpConfigCatalog
             "APPDATA" => env.AppData,
             "LOCALAPPDATA" => env.LocalAppData,
             "CODEX_HOME" => ResolveEnvHome(env, "CODEX_HOME", Path.Combine(env.UserProfile, ".codex")),
+            "DSH_HOME" => ResolveEnvHome(env, "DSH_HOME", Path.Combine(env.UserProfile, ".dsh")),
             "GROK_HOME" => ResolveEnvHome(env, "GROK_HOME", Path.Combine(env.UserProfile, ".grok")),
             "COPILOT_HOME" => ResolveEnvHome(env, "COPILOT_HOME", Path.Combine(env.UserProfile, ".copilot")),
             "PI_CODING_AGENT_DIR" => ResolveEnvHome(env, "PI_CODING_AGENT_DIR", Path.Combine(env.UserProfile, ".pi", "agent")),

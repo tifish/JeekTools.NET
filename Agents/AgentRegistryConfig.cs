@@ -21,7 +21,7 @@ public sealed record AgentProbeConfig(string[]? Executables = null, string[]? Pa
 public sealed record AgentLaunchConfig(string[]? Arguments = null, string? DeepLink = null,
     string? WebUrl = null, string? Strategy = null, bool? InstallerFallback = null,
     string[]? AllowServer = null, string[]? AllowSelectedTools = null, string[]? Ask = null,
-    string[]? ClientDefault = null, string? ToolTemplate = null);
+    string[]? ClientDefault = null, string? ToolTemplate = null, string? CordisPatchTarget = null);
 
 public sealed record AgentInstallConfig(AgentInstallKind? Kind = null, string? DisplayText = null,
     string? Command = null, string[]? Arguments = null, string? DownloadUrl = null);

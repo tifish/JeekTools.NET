@@ -109,6 +109,21 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
             if (AgentPaths.Expand(template, Variable) is { } path && environment.Exists(path)) return Resolve(path);
         foreach (var name in probe.Executables ?? [])
             if (FindOnPath(name) is { } found) return Resolve(found);
+        if (probe.Strategy == "node-global")
+        {
+            string[] directories = [
+                "%APPDATA%/npm", "%PNPM_HOME%", "%LOCALAPPDATA%/pnpm", "%LOCALAPPDATA%/Yarn/bin",
+                "%USERPROFILE%/.yarn/bin", "%USERPROFILE%/.bun/bin", "%NVM_SYMLINK%", "%ProgramFiles%/nodejs",
+                "%USERPROFILE%/scoop/shims", "%LOCALAPPDATA%/Microsoft/WinGet/Links"
+            ];
+            foreach (var directory in directories)
+                if (AgentPaths.Expand(directory, Variable) is { } root)
+                    foreach (var name in probe.Executables ?? [])
+                    {
+                        var candidate = Path.Combine(root, name);
+                        if (environment.Exists(candidate)) return Resolve(candidate);
+                    }
+        }
         if (probe.Strategy == "t3-code") return FindT3CodeCli() ?? FindT3CodeDesktop();
         if (probe.Strategy is "grok-desktop" or "protocol-only")
             foreach (var scheme in probe.Schemes ?? [])

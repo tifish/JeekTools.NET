@@ -14,7 +14,8 @@ public sealed record McpApprovalPolicy(
 }
 
 public sealed record McpStdioCommand(
-    string Command, IReadOnlyList<string> Arguments, string? WorkingDirectory = null)
+    string Command, IReadOnlyList<string> Arguments, string? WorkingDirectory = null,
+    IReadOnlyDictionary<string, string>? Environment = null)
 {
     public bool HasArguments => Arguments.Count > 0;
 }

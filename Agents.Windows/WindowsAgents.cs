@@ -25,6 +25,7 @@ public enum AgentCliKind
     /// </summary>
     T3Code,
     Custom,
+    DeepSeekHarness,
 }
 
 public static class WindowsAgents
@@ -39,17 +40,25 @@ public static class WindowsAgents
         var overlay = config ?? store?.Load();
         var effective = overlay == null ? Defaults : AgentRegistryConfig.Merge(Defaults, overlay);
         var locator = environment == null ? AgentCliLocator.Default : new AgentCliLocator(environment);
+        var targets = McpConfigCatalog.FromConfig(effective);
+        var patches = effective.ProjectTargets.Where(t => t.Enabled != false && t.Format == McpConfigCatalog.ConfigFormat.CordisPatch)
+            .ToDictionary(t => t.Id, t => t.Path!, StringComparer.OrdinalIgnoreCase);
         var providers = effective.Providers.Where(p => p.Enabled != false && p.Surfaces?.Any(s => s.Enabled != false) == true)
-            .Select(p => new WindowsAgentProvider(p, locator, piExtension, isElevated ?? IsElevated));
+            .Select(p => new WindowsAgentProvider(p, locator, patches, piExtension, isElevated ?? IsElevated));
         return new(new AgentCatalog(providers, clock), new WindowsAgentLauncher(locator),
-            McpConfigCatalog.FromConfig(effective));
+            targets);
     }
 
     internal static AgentSurfaceConfig? DefaultSurface(AgentCliKind kind, AgentSurface surface) =>
         Defaults.Providers.FirstOrDefault(p => p.Id == Id(kind))?.Surfaces?.FirstOrDefault(s => s.Surface == surface);
 
     public static string Id(AgentCliKind kind) =>
-        kind == AgentCliKind.T3Code ? "t3-code" : kind.ToString().ToLowerInvariant();
+        kind switch
+        {
+            AgentCliKind.T3Code => "t3-code",
+            AgentCliKind.DeepSeekHarness => "deepseek-harness",
+            _ => kind.ToString().ToLowerInvariant()
+        };
 
     private static bool IsElevated()
     {
@@ -128,16 +137,19 @@ public static class WindowsAgents
 public sealed class WindowsAgentProvider : IAgentProvider
 {
     private readonly AgentCliLocator _locator;
+    private readonly IReadOnlyDictionary<string, string> _patches;
     private readonly string? _piExtension;
     private readonly Func<bool> _isElevated;
     private readonly Dictionary<string, AgentSurfaceConfig> _surfaces;
     public AgentCliKind Kind { get; }
     public AgentDescriptor Descriptor { get; }
 
-    internal WindowsAgentProvider(AgentProviderConfig config, AgentCliLocator locator, string? piExtension, Func<bool> isElevated)
+    internal WindowsAgentProvider(AgentProviderConfig config, AgentCliLocator locator,
+        IReadOnlyDictionary<string, string> patches, string? piExtension, Func<bool> isElevated)
     {
         Kind = Enum.GetValues<AgentCliKind>().FirstOrDefault(k => WindowsAgents.Id(k) == config.Id, AgentCliKind.Custom);
         _locator = locator;
+        _patches = patches;
         _piExtension = piExtension;
         _isElevated = isElevated;
         _surfaces = config.Surfaces!.Where(s => s.Enabled != false).ToDictionary(s => s.Id, StringComparer.OrdinalIgnoreCase);
@@ -202,7 +214,13 @@ public sealed class WindowsAgentProvider : IAgentProvider
             return new(request, provider, LauncherUri: new(WindowsAgents.Expand(uri!, request, scheme: provider.LauncherUri!.Scheme)));
         }
         if (launch.Strategy == "t3-code-app") return new(request, provider, Instructions: "t3 app");
-        return new(request, provider, new(provider.ExecutablePath!,
-            WindowsAgents.Arguments(launch, request, _piExtension, _isElevated)));
+        var args = WindowsAgents.Arguments(launch, request, _piExtension, _isElevated);
+        if (launch.CordisPatchTarget is { } id && _patches.TryGetValue(id, out var relative))
+        {
+            var path = Path.GetFullPath(relative, request.WorkspaceDirectory);
+            if (CordisPatch.ContainsManagedServer(path, request.McpServer?.Name))
+                args = [.. args, "--patch", path];
+        }
+        return new(request, provider, new(provider.ExecutablePath!, args));
     }
 }
