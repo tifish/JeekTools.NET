@@ -32,9 +32,9 @@ public sealed partial class McpConfigManager
             directory = Path.Combine(directory, segment);
             RejectLink(directory);
         }
-        PrepareWorkspace(directory, obsoleteFiles);
+        PrepareWorkspace(directory, obsoleteFiles, Catalog.Projects);
         if (content.MergeMarker is { } marker)
-            Apply(directory, marker, content.Server, content.AgentsMarkdown, All, content.IncludeClaude);
+            Apply(directory, marker, content.Server, content.AgentsMarkdown, Catalog.Projects, content.IncludeClaude);
         else
         {
             File.WriteAllText(Path.Combine(directory, "AGENTS.md"), content.AgentsMarkdown, Utf8);
@@ -43,19 +43,20 @@ public sealed partial class McpConfigManager
                 File.WriteAllText(include, ContextIncludeBody + "\n", Utf8);
             else if (ReadTextOrEmpty(include).Trim() == ContextIncludeBody)
                 TryDeleteFile(include);
-            RewriteConfigs(directory, content.Server, tomlHeader);
+            RewriteConfigs(directory, content.Server, tomlHeader, Catalog.Projects);
         }
-        WriteApprovals(directory, content.Server);
+        WriteApprovals(directory, content.Server, Catalog.Projects);
         return directory;
     }
 
     /// <summary>Whole-file replacement for generated directories only.</summary>
     public static void WriteGeneratedConfigs(string directory, McpServerDefinition server,
-        Func<Target, string>? tomlHeader = null, IReadOnlyList<string>? obsoleteFiles = null)
+        Func<Target, string>? tomlHeader = null, IReadOnlyList<string>? obsoleteFiles = null,
+        IReadOnlyList<Target>? targets = null)
     {
-        PrepareWorkspace(directory, obsoleteFiles);
-        RewriteConfigs(directory, server, tomlHeader);
-        WriteApprovals(directory, server);
+        PrepareWorkspace(directory, obsoleteFiles, targets ?? All);
+        RewriteConfigs(directory, server, tomlHeader, targets ?? All);
+        WriteApprovals(directory, server, targets ?? All);
     }
 
     private static void RejectLink(string path)
@@ -64,15 +65,17 @@ public sealed partial class McpConfigManager
             throw new IOException($"Refusing to write through a symbolic link: {path}");
     }
 
-    private static void PrepareWorkspace(string directory, IReadOnlyList<string>? obsoleteFiles)
+    private static void PrepareWorkspace(string directory, IReadOnlyList<string>? obsoleteFiles, IReadOnlyList<Target> targets)
     {
         RejectLink(directory);
         Directory.CreateDirectory(directory);
-        foreach (var path in All.Select(t => t.ResolvePath(directory)).Concat(
+        foreach (var path in targets.Select(t => t.ResolvePath(directory)).Concat(
             new[] { "AGENTS.md", "CLAUDE.md", ".claude/settings.local.json", ".cursor/permissions.json" }
                 .Select(file => Path.Combine(directory, file))))
         {
-            RejectLink(Path.GetDirectoryName(path)!);
+            for (var parent = Path.GetDirectoryName(path); parent != null && parent != directory;
+                 parent = Path.GetDirectoryName(parent))
+                RejectLink(parent);
             RejectLink(path);
         }
         foreach (var file in obsoleteFiles ?? [])
@@ -84,9 +87,9 @@ public sealed partial class McpConfigManager
         CleanupObsoleteGeneratedConfigs(directory);
     }
 
-    private static void RewriteConfigs(string directory, McpServerDefinition server, Func<Target, string>? header)
+    private static void RewriteConfigs(string directory, McpServerDefinition server, Func<Target, string>? header, IReadOnlyList<Target> targets)
     {
-        foreach (var target in All)
+        foreach (var target in targets)
         {
             var path = target.ResolvePath(directory);
             if (target.Format == ConfigFormat.Json)
@@ -106,14 +109,18 @@ public sealed partial class McpConfigManager
         }
     }
 
-    private static void WriteApprovals(string directory, McpServerDefinition server)
+    private static void WriteApprovals(string directory, McpServerDefinition server, IReadOnlyList<Target> targets)
     {
         var name = server.Name;
         var claude = Path.Combine(directory, ".claude", "settings.local.json");
         var grok = Path.Combine(directory, ".cursor", "permissions.json");
         var claudeRules = server.Approval.Rules($"mcp__{name}__", $"mcp__{name}").ToArray();
         var grokRules = server.Approval.Rules($"{name}:", $"{name}:*").ToArray();
-        var enabled = claudeRules.Length > 0;
+        var enabled = claudeRules.Length > 0 && targets.Any(t =>
+            t.RelativePath.Equals(".mcp.json", StringComparison.OrdinalIgnoreCase));
+        if (!enabled) claudeRules = [];
+        if (!targets.Any(t => t.RelativePath.Equals(".cursor/mcp.json", StringComparison.OrdinalIgnoreCase)))
+            grokRules = [];
 
         if (enabled || File.Exists(claude))
         {
@@ -130,7 +137,7 @@ public sealed partial class McpConfigManager
             }
             if (changed) WriteJson(claude, root);
         }
-        if (enabled || File.Exists(grok))
+        if (grokRules.Length > 0 || File.Exists(grok))
         {
             var root = ParseJsonObject(grok) ?? new JsonObject();
             if (UpdateRules(root, "mcpAllowlist", s => s.StartsWith($"{name}:", StringComparison.Ordinal), grokRules))

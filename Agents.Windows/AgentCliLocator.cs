@@ -88,142 +88,31 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
     public string? FindProtocolHandler(string scheme) => environment.FindProtocolHandler(scheme);
     public bool IsUriSchemeRegistered(string scheme) => environment.IsUriSchemeRegistered(scheme);
 
-    /// <summary>
-    /// Returns the full path to <c>claude.exe</c> (or the native launcher), or <c>null</c> if
-    /// it is not installed. Probes PATH plus the native installer's default location
-    /// (<c>%USERPROFILE%\.local\bin</c>) and the npm global prefix.
-    /// </summary>
-    public string? FindClaude()
+    private string? Variable(string name) => name.ToUpperInvariant() switch
     {
-        foreach (var candidate in EnumerateClaudeCandidates())
-        {
-            if (environment.Exists(candidate))
-                return ResolveRealPath(candidate);
-        }
+        "USERPROFILE" => environment.Folder(Environment.SpecialFolder.UserProfile),
+        "LOCALAPPDATA" => environment.Folder(Environment.SpecialFolder.LocalApplicationData),
+        "APPDATA" => environment.Folder(Environment.SpecialFolder.ApplicationData),
+        "PROGRAMFILES" => environment.Folder(Environment.SpecialFolder.ProgramFiles),
+        "PROGRAMFILES(X86)" => environment.Folder(Environment.SpecialFolder.ProgramFilesX86),
+        "T3CODE_HOME" => EnumerateT3CodeHomes().First(),
+        _ => environment.Variable(name)
+    };
 
-        var found = FindOnPath("claude.exe") ?? FindOnPath("claude.cmd") ?? FindOnPath("claude");
-        return found is null ? null : ResolveRealPath(found);
-    }
-
-    /// <summary>
-    /// Returns the full path to <c>codex.exe</c>, or <c>null</c> if it is not installed.
-    /// Probes PATH plus the native installer's default location
-    /// (<c>%LOCALAPPDATA%\Programs\OpenAI\Codex\bin</c>) and the npm global prefix.
-    /// </summary>
-    public string? FindCodex()
+    public string? Locate(AgentProbeConfig? probe)
     {
-        foreach (var candidate in EnumerateCodexCandidates())
-        {
-            if (environment.Exists(candidate))
-                return ResolveRealPath(candidate);
-        }
-
-        var found = FindOnPath("codex.exe") ?? FindOnPath("codex.cmd") ?? FindOnPath("codex");
-        return found is null ? null : ResolveRealPath(found);
-    }
-
-    /// <summary>
-    /// Returns the full path to <c>grok.exe</c> (Grok Build CLI), or <c>null</c> if it is not
-    /// installed. Probes PATH plus the native installer's default location
-    /// (<c>%USERPROFILE%\.grok\bin</c>).
-    /// </summary>
-    public string? FindGrok()
-    {
-        foreach (var candidate in EnumerateGrokCandidates())
-        {
-            if (environment.Exists(candidate))
-                return ResolveRealPath(candidate);
-        }
-
-        var found = FindOnPath("grok.exe") ?? FindOnPath("grok.cmd") ?? FindOnPath("grok");
-        return found is null ? null : ResolveRealPath(found);
-    }
-
-    public string? FindCopilot() =>
-        FindNpmOrPathCommand("copilot", includeWinGetLink: true);
-
-    public string? FindOpenCode()
-    {
-        var home = environment.Folder(Environment.SpecialFolder.UserProfile);
-        var native = Path.Combine(home, ".opencode", "bin", "opencode.exe");
-        return environment.Exists(native)
-            ? ResolveRealPath(native)
-            : FindNpmOrPathCommand("opencode");
-    }
-
-    public string? FindPi() => FindNpmOrPathCommand("pi");
-
-    /// <summary>
-    /// Returns the full path to <c>agy.exe</c> (Antigravity CLI), or <c>null</c> if it is not
-    /// installed. The installer drops it under <c>%LOCALAPPDATA%\agy\bin</c>.
-    /// </summary>
-    public string? FindAntigravityCli()
-    {
-        foreach (var candidate in EnumerateAntigravityCliCandidates())
-        {
-            if (environment.Exists(candidate))
-                return ResolveRealPath(candidate);
-        }
-
-        var found = FindOnPath("agy.exe") ?? FindOnPath("agy.cmd") ?? FindOnPath("agy");
-        return found is null ? null : ResolveRealPath(found);
-    }
-
-    /// <summary>
-    /// Returns the full path to <c>Antigravity.exe</c> (the Antigravity 2.0 desktop app), or
-    /// <c>null</c> if it is not installed. Distinct from the IDE, which installs beside it under
-    /// its own "Antigravity IDE" folder.
-    /// </summary>
-    public string? FindAntigravityDesktop()
-    {
-        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
-        var candidate = Path.Combine(localAppData, "Programs", "Antigravity", "Antigravity.exe");
-        return environment.Exists(candidate) ? ResolveRealPath(candidate) : null;
-    }
-
-    /// <summary>
-    /// Returns the full path to <c>Antigravity IDE.exe</c>, or <c>null</c> if it is not installed.
-    /// </summary>
-    public string? FindAntigravityIde()
-    {
-        foreach (var candidate in EnumerateAntigravityIdeCandidates())
-        {
-            if (environment.Exists(candidate))
-                return ResolveRealPath(candidate);
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Returns the full path to the Grok Build desktop app (Agents Window), or <c>null</c> if it
-    /// is not installed. Grok Build Desktop evolved from Cursor and currently still distributes
-    /// as <c>Cursor.exe</c> under per-user or Program Files install folders; future <c>Grok Build</c>
-    /// install paths are probed first.
-    /// </summary>
-    public string? FindGrokDesktop()
-    {
-        foreach (var candidate in EnumerateGrokDesktopCandidates())
-        {
-            if (environment.Exists(candidate))
-                return ResolveRealPath(candidate);
-        }
-
-        var found = FindOnPath("Grok Build.exe")
-                    ?? FindOnPath("grok-build.cmd")
-                    ?? FindOnPath("Cursor.exe")
-                    ?? FindOnPath("cursor.cmd");
-        if (found is not null)
-            return ResolveRealPath(found);
-
-        // Custom install folders still register the desktop protocol handler; only accept it
-        // when the referenced executable actually exists on disk (uninstalls can leave stale keys).
-        foreach (var scheme in new[] { "grok-build", "cursor" })
-        {
-            if (TryExtractExecutableFromProtocolHandler(scheme) is { } exe)
-                return ResolveRealPath(exe);
-        }
-
+        if (probe == null) return null;
+        string Resolve(string path) => probe.ResolveLinks == false ? path : ResolveRealPath(path, probe.PreserveShims != false);
+        foreach (var name in probe.EnvironmentVariables ?? [])
+            if (Variable(name) is { Length: > 0 } file && environment.Exists(file)) return Resolve(file);
+        foreach (var template in probe.Paths ?? [])
+            if (AgentPaths.Expand(template, Variable) is { } path && environment.Exists(path)) return Resolve(path);
+        foreach (var name in probe.Executables ?? [])
+            if (FindOnPath(name) is { } found) return Resolve(found);
+        if (probe.Strategy == "t3-code") return FindT3CodeCli() ?? FindT3CodeDesktop();
+        if (probe.Strategy is "grok-desktop" or "protocol-only")
+            foreach (var scheme in probe.Schemes ?? [])
+                if (TryExtractExecutableFromProtocolHandler(scheme) is { } exe) return Resolve(exe);
         return null;
     }
 
@@ -314,7 +203,7 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
     /// relative to its own path — launched through the junction that directory does not
     /// exist and sandboxed commands fail with "program not found".
     /// </summary>
-    public string ResolveRealPath(string path)
+    public string ResolveRealPath(string path, bool preserveShims = true)
     {
         try
         {
@@ -323,7 +212,7 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
                 // Keep argv[0]-dispatch shims (e.g. mise's codex.exe → mise.exe) unresolved:
                 // the target binary picks its behavior from the invoked file name, so
                 // launching the resolved path directly loses the tool identity.
-                return string.Equals(Path.GetFileName(fileTarget), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)
+                return !preserveShims || string.Equals(Path.GetFileName(fileTarget), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)
                     ? fileTarget
                     : path;
             }
@@ -349,87 +238,6 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
 
         return path;
     }
-
-    private System.Collections.Generic.IEnumerable<string> EnumerateClaudeCandidates()
-    {
-        var home = environment.Folder(Environment.SpecialFolder.UserProfile);
-        yield return Path.Combine(home, ".local", "bin", "claude.exe");
-        yield return Path.Combine(home, ".local", "bin", "claude");
-
-        var appData = environment.Folder(Environment.SpecialFolder.ApplicationData);
-        yield return Path.Combine(appData, "npm", "claude.cmd");
-        yield return Path.Combine(appData, "npm", "claude.exe");
-    }
-
-    private System.Collections.Generic.IEnumerable<string> EnumerateCodexCandidates()
-    {
-        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
-        yield return Path.Combine(localAppData, "Programs", "OpenAI", "Codex", "bin", "codex.exe");
-
-        var appData = environment.Folder(Environment.SpecialFolder.ApplicationData);
-        yield return Path.Combine(appData, "npm", "codex.cmd");
-        yield return Path.Combine(appData, "npm", "codex.exe");
-    }
-
-    private System.Collections.Generic.IEnumerable<string> EnumerateGrokDesktopCandidates()
-    {
-        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
-        var programFiles = environment.Folder(Environment.SpecialFolder.ProgramFiles);
-        yield return Path.Combine(localAppData, "Programs", "Grok Build", "Grok Build.exe");
-        yield return Path.Combine(programFiles, "Grok Build", "Grok Build.exe");
-        yield return Path.Combine(localAppData, "Programs", "Cursor", "Cursor.exe");
-        yield return Path.Combine(programFiles, "Cursor", "Cursor.exe");
-    }
-
-    private System.Collections.Generic.IEnumerable<string> EnumerateAntigravityCliCandidates()
-    {
-        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
-        yield return Path.Combine(localAppData, "agy", "bin", "agy.exe");
-        yield return Path.Combine(localAppData, "agy", "bin", "agy");
-    }
-
-    private System.Collections.Generic.IEnumerable<string> EnumerateAntigravityIdeCandidates()
-    {
-        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
-        // Recent builds renamed the per-user folder from "Antigravity" to "Antigravity IDE" when
-        // the 2.0 desktop app took the original name; keep probing both.
-        yield return Path.Combine(localAppData, "Programs", "Antigravity IDE", "Antigravity IDE.exe");
-        yield return Path.Combine(localAppData, "Programs", "Antigravity", "Antigravity IDE.exe");
-
-        yield return Path.Combine(
-            environment.Folder(Environment.SpecialFolder.ProgramFiles),
-            "Google",
-            "Antigravity",
-            "Antigravity IDE.exe");
-    }
-
-    private System.Collections.Generic.IEnumerable<string> EnumerateGrokCandidates()
-    {
-        var home = environment.Folder(Environment.SpecialFolder.UserProfile);
-        yield return Path.Combine(home, ".grok", "bin", "grok.exe");
-        yield return Path.Combine(home, ".grok", "bin", "grok");
-
-        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
-        yield return Path.Combine(localAppData, "grok", "bin", "grok.exe");
-    }
-
-    /// <summary>Resolves the executable behind one surface of an agent.</summary>
-    public string? Locate(AgentCliKind kind, AgentSurface surface) => (kind, surface) switch
-    {
-        (AgentCliKind.Antigravity, AgentSurface.Terminal) => FindAntigravityCli(),
-        (AgentCliKind.Antigravity, AgentSurface.Desktop) => FindAntigravityDesktop(),
-        (AgentCliKind.Antigravity, AgentSurface.Ide) => FindAntigravityIde(),
-        (AgentCliKind.Claude, AgentSurface.Terminal) => FindClaude(),
-        (AgentCliKind.Claude, AgentSurface.Desktop) => TryExtractExecutableFromProtocolHandler("claude"),
-        (AgentCliKind.Codex, _) => FindCodex(),
-        (AgentCliKind.Copilot, AgentSurface.Terminal) => FindCopilot(),
-        (AgentCliKind.Grok, AgentSurface.Desktop) => FindGrokDesktop(),
-        (AgentCliKind.Grok, _) => FindGrok(),
-        (AgentCliKind.OpenCode, _) => FindOpenCode(),
-        (AgentCliKind.Pi, _) => FindPi(),
-        (AgentCliKind.T3Code, _) => FindT3CodeCli() ?? FindT3CodeDesktop(),
-        _ => null,
-    };
 
     public string? FindWindowsTerminal()
     {
@@ -464,35 +272,5 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
         }
 
         return null;
-    }
-
-    private string? FindNpmOrPathCommand(string name, bool includeWinGetLink = false)
-    {
-        var appData = environment.Folder(Environment.SpecialFolder.ApplicationData);
-        var candidates = new System.Collections.Generic.List<string>
-        {
-            Path.Combine(appData, "npm", name + ".cmd"),
-            Path.Combine(appData, "npm", name + ".exe"),
-        };
-        if (includeWinGetLink)
-        {
-            candidates.Add(Path.Combine(
-                environment.Folder(Environment.SpecialFolder.LocalApplicationData),
-                "Microsoft",
-                "WinGet",
-                "Links",
-                name + ".exe"));
-        }
-
-        foreach (var candidate in candidates)
-        {
-            if (environment.Exists(candidate))
-                return ResolveRealPath(candidate);
-        }
-
-        var found = FindOnPath(name + ".exe")
-                    ?? FindOnPath(name + ".cmd")
-                    ?? FindOnPath(name);
-        return found is null ? null : ResolveRealPath(found);
     }
 }

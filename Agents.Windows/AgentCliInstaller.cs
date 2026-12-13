@@ -14,38 +14,8 @@ public static class AgentCliInstaller
 {
     public sealed record InstallResult(bool Success, string Message, string? ExecutablePath);
 
-    private const string AntigravityDownload = "https://antigravity.google/download";
-    private const string ClaudeDownload = "https://claude.com/download";
-    private const string GrokDownload = "https://grok.com/product/download#build";
-    private const string T3CodeDownload = "https://t3.codes/download";
-
-    /// <summary>
-    /// Official install line for one surface of an agent, shown to the user before and while it
-    /// runs. Surfaces with no published command show a download page instead.
-    /// </summary>
     public static string GetInstallCommandSummary(AgentCliKind kind, AgentSurface surface) =>
-        (kind, surface) switch
-        {
-            (AgentCliKind.Antigravity, AgentSurface.Terminal) =>
-                "irm https://antigravity.google/cli/install.ps1 | iex",
-            // The 2.0 desktop app and the IDE are downloads, not winget packages.
-            (AgentCliKind.Antigravity, _) => AntigravityDownload,
-            (AgentCliKind.Claude, AgentSurface.Desktop) => ClaudeDownload,
-            (AgentCliKind.Claude, _) => "irm https://claude.ai/install.ps1 | iex",
-            (AgentCliKind.Codex, _) =>
-                "irm https://chatgpt.com/codex/install.ps1 | iex",
-            (AgentCliKind.Copilot, AgentSurface.Terminal) =>
-                "winget install GitHub.Copilot",
-            (AgentCliKind.Copilot, AgentSurface.Desktop) =>
-                "https://github.com/copilot/app",
-            (AgentCliKind.Grok, AgentSurface.Desktop) => GrokDownload,
-            (AgentCliKind.Grok, _) => "irm https://x.ai/cli/unified/install.ps1 | iex",
-            (AgentCliKind.OpenCode, _) => "npm install -g opencode-ai",
-            (AgentCliKind.Pi, _) =>
-                "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
-            (AgentCliKind.T3Code, _) => T3CodeDownload,
-            _ => "",
-        };
+        Plan(kind, surface).DisplayText;
 
     public static bool IsDownloadPage(string? hint) =>
         Uri.TryCreate(hint, UriKind.Absolute, out var uri)
@@ -77,26 +47,28 @@ public static class AgentCliInstaller
         }
     }
 
-    public static AgentInstallPlan Plan(AgentCliKind kind, AgentSurface surface)
+    public static AgentInstallPlan Plan(AgentCliKind kind, AgentSurface surface) =>
+        Plan(WindowsAgents.DefaultSurface(kind, surface)?.Install);
+
+    public static AgentInstallPlan Plan(AgentInstallConfig? install) => install switch
     {
-        var hint = GetInstallCommandSummary(kind, surface);
-        if (IsDownloadPage(hint)) return new(AgentInstallKind.DownloadPage, hint, DownloadPage: new(hint));
-        if (hint.Length == 0) return new(AgentInstallKind.Instructions, hint);
-        return new(AgentInstallKind.Command, hint,
-            new("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", hint]));
-    }
+        { Kind: AgentInstallKind.DownloadPage, DownloadUrl: { } url } when IsDownloadPage(url) =>
+            new(AgentInstallKind.DownloadPage, install.DisplayText ?? url, DownloadPage: new(url)),
+        { Kind: AgentInstallKind.Command, Command: { Length: > 0 } exe } =>
+            new(AgentInstallKind.Command, install.DisplayText ?? exe, new(exe, install.Arguments ?? [])),
+        _ => new(AgentInstallKind.Instructions, install?.DisplayText ?? "")
+    };
 
     public static async Task<InstallResult> InstallAsync(
-        AgentCliKind kind,
-        AgentSurface surface,
+        AgentInstallPlan plan, Func<string?> locate,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        progress?.Report($"Running: {GetInstallCommandSummary(kind, surface)}");
+        progress?.Report($"Running: {plan.DisplayText}");
 
         try
         {
-            var startInfo = CreateInstallProcessStartInfo(kind, surface);
+            var startInfo = CreateInstallProcessStartInfo(plan);
             var output = await RunProcessInExternalConsoleAsync(
                     startInfo,
                     progress,
@@ -104,7 +76,7 @@ public static class AgentCliInstaller
                 .ConfigureAwait(false);
 
             // PATH may have changed in the child process only; probe known install locations too.
-            var path = AgentCliLocator.Default.Locate(kind, surface);
+            var path = locate();
             if (path is not null)
             {
                 return new InstallResult(true, $"Installed successfully.\n{path}", path);
@@ -112,7 +84,7 @@ public static class AgentCliInstaller
 
             // One more pass after a short delay (some installers finish writing asynchronously).
             await Task.Delay(800, cancellationToken).ConfigureAwait(false);
-            path = AgentCliLocator.Default.Locate(kind, surface);
+            path = locate();
             if (path is not null)
                 return new InstallResult(true, $"Installed successfully.\n{path}", path);
 
@@ -138,10 +110,11 @@ public static class AgentCliInstaller
     /// </summary>
     public static ProcessStartInfo CreateInstallProcessStartInfo(
         AgentCliKind kind,
-        AgentSurface surface)
+        AgentSurface surface) => CreateInstallProcessStartInfo(Plan(kind, surface));
+
+    public static ProcessStartInfo CreateInstallProcessStartInfo(AgentInstallPlan plan)
     {
-        var command = Plan(kind, surface).Command
-            ?? throw new InvalidOperationException($"{kind} ({surface}) has no install command.");
+        var command = plan.Command ?? throw new InvalidOperationException("No install command.");
         var start = new ProcessStartInfo(command.FileName)
         {
             UseShellExecute = true,

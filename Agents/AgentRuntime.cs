@@ -48,9 +48,11 @@ public sealed class AgentCatalog : IAgentDiscovery
     }
 }
 
-public sealed class AgentRuntime(AgentCatalog catalog, IAgentLauncher launcher) : IAgentDiscovery
+public sealed class AgentRuntime(AgentCatalog catalog, IAgentLauncher launcher,
+    McpConfigCatalog.Targets? targets = null) : IAgentDiscovery
 {
     public AgentCatalog Catalog => catalog;
+    public McpConfigCatalog.Targets Targets => targets ?? McpConfigCatalog.BuiltIn;
 
     public Task<IReadOnlyList<AgentProviderInfo>> DiscoverAsync(
         bool forceRefresh = false, CancellationToken cancellationToken = default) =>

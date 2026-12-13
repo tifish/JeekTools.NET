@@ -150,99 +150,70 @@ public static class McpConfigCatalog
             IncludeAllTools);
     }
 
-    /// <summary>
-    /// Every config written for a workspace or a linked project, sorted alphabetically by label.
-    /// Claude, Copilot CLI/Desktop, and the Pi extension share <c>.mcp.json</c>.
-    /// </summary>
-    public static IReadOnlyList<Target> All { get; } =
-    [
-        new("Antigravity (CLI / 2.0 / IDE)", ".agents/mcp_config.json", ConfigFormat.Json, "mcpServers"),
-        new("Claude Code / Desktop, Copilot CLI / Desktop, Pi extension", ".mcp.json",
-            ConfigFormat.Json, "mcpServers", IncludeAllTools: true),
-        new("Codex", ".codex/config.toml", ConfigFormat.Toml, SupportsApprovalMode: true),
-        new("Grok CLI", ".grok/config.toml", ConfigFormat.Toml),
-        new("Grok Desktop", ".cursor/mcp.json", ConfigFormat.Json, "mcpServers"),
-        new("OpenCode", "opencode.json", ConfigFormat.Json, "mcp",
-            JsonStyle: JsonEntryStyle.OpenCodeLocal),
-    ];
+    public sealed record Targets(IReadOnlyList<Target> Projects, IReadOnlyList<GlobalTarget> Globals);
 
-    /// <summary>
-    /// Every user-level global MCP config supported for application-wide writing, sorted
-    /// alphabetically by label. Most T3 Code agents inherit their standard global configs, while
-    /// T3 Code isolates Antigravity under its own per-instance provider home.
-    /// </summary>
-    public static IReadOnlyList<GlobalTarget> GlobalAll { get; } =
-    [
-        new(
-            "antigravity",
-            "Antigravity (CLI / 2.0 / IDE)",
-            ConfigFormat.Json,
-            env => Path.Combine(env.UserProfile, ".gemini", "config", "mcp_config.json"),
-            jsonRootKey: "mcpServers"),
-        new(
-            "antigravity-t3",
-            "Antigravity (T3 Code)",
-            ConfigFormat.Json,
-            ResolveT3AntigravityConfigPaths,
-            JsonRootKey: "mcpServers"),
-        new(
-            "claude-code",
-            "Claude Code",
-            ConfigFormat.Json,
-            env => Path.Combine(env.UserProfile, ".claude.json"),
-            jsonRootKey: "mcpServers"),
-        new(
-            "claude-desktop",
-            "Claude Desktop",
-            ConfigFormat.Json,
-            ResolveClaudeDesktopConfigPath,
-            jsonRootKey: "mcpServers"),
-        new(
-            "codex",
-            "Codex",
-            ConfigFormat.Toml,
-            env => Path.Combine(
-                ResolveEnvHome(env, "CODEX_HOME", Path.Combine(env.UserProfile, ".codex")),
-                "config.toml"),
-            supportsApprovalMode: true),
-        new(
-            "copilot",
-            "GitHub Copilot (CLI / Desktop)",
-            ConfigFormat.Json,
-            env => Path.Combine(
-                ResolveEnvHome(env, "COPILOT_HOME", Path.Combine(env.UserProfile, ".copilot")),
-                "mcp-config.json"),
-            jsonRootKey: "mcpServers",
-            includeAllTools: true),
-        new(
-            "grok",
-            "Grok CLI",
-            ConfigFormat.Toml,
-            env => Path.Combine(
-                ResolveEnvHome(env, "GROK_HOME", Path.Combine(env.UserProfile, ".grok")),
-                "config.toml")),
-        new(
-            "grok-desktop",
-            "Grok Desktop",
-            ConfigFormat.Json,
-            env => Path.Combine(env.UserProfile, ".cursor", "mcp.json"),
-            jsonRootKey: "mcpServers"),
-        new(
-            "opencode",
-            "OpenCode",
-            ConfigFormat.Json,
-            env => Path.Combine(env.UserProfile, ".config", "opencode", "opencode.json"),
-            jsonRootKey: "mcp",
-            jsonStyle: JsonEntryStyle.OpenCodeLocal),
-        new(
-            "pi",
-            "Pi",
-            ConfigFormat.Json,
-            env => Path.Combine(
-                ResolveEnvHome(env, "PI_CODING_AGENT_DIR", Path.Combine(env.UserProfile, ".pi", "agent")),
-                "mcp.json"),
-            jsonRootKey: "mcpServers"),
-    ];
+    public static Targets BuiltIn { get; } = FromConfig(AgentRegistryConfig.Defaults);
+    public static IReadOnlyList<Target> All => BuiltIn.Projects;
+    public static IReadOnlyList<GlobalTarget> GlobalAll => BuiltIn.Globals;
+
+    public static Targets FromConfig(AgentRegistryConfig effective)
+    {
+        static Target Project(McpTargetConfig item)
+        {
+            var path = item.Path?.Replace('\\', '/');
+            if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path)
+                || path.Split('/').Any(s => s.Trim() is "" or "." or ".." || s.Contains(':'))
+                || path.Equals("AGENTS.md", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("CLAUDE.md", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"Invalid project target path for {item.Id}.");
+            return new(item.Label ?? item.Id, path, item.Format ?? ConfigFormat.Json,
+                RootKey(item), item.SupportsApprovalMode ?? false, item.JsonEntryStyle ?? JsonEntryStyle.Stdio,
+                item.IncludeAllTools ?? false);
+        }
+
+        static string? RootKey(McpTargetConfig item) =>
+            item.Format == ConfigFormat.Toml ? null : item.JsonRootKey ?? "mcpServers";
+
+        static GlobalTarget Global(McpTargetConfig item)
+        {
+            Func<GlobalConfigEnvironment, IReadOnlyList<string>> resolve = item switch
+            {
+                { Path: { Length: > 0 } path } => env => [ExpandGlobalPath(env, path)],
+                { Strategy: "claude-desktop-msix" } => env => [ResolveClaudeDesktopConfigPath(env)],
+                { Strategy: "t3-code-antigravity" } => ResolveT3AntigravityConfigPaths,
+                _ => throw new ArgumentException($"Missing global path or strategy for {item.Id}.")
+            };
+            return new(item.Id, item.Label ?? item.Id, item.Format ?? ConfigFormat.Json, resolve,
+                RootKey(item), item.SupportsApprovalMode ?? false, item.JsonEntryStyle ?? JsonEntryStyle.Stdio,
+                item.IncludeAllTools ?? false);
+        }
+
+        var projects = effective.ProjectTargets.Where(t => t.Enabled != false).Select(Project).ToArray();
+        if (projects.DistinctBy(t => t.RelativePath, StringComparer.OrdinalIgnoreCase).Count() != projects.Length)
+            throw new ArgumentException("Duplicate MCP project path.");
+        return new(projects.OrderBy(t => t.Label, StringComparer.OrdinalIgnoreCase).ToArray(),
+            effective.GlobalTargets.Where(t => t.Enabled != false).Select(Global)
+                .OrderBy(t => t.Label, StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
+    private static string ExpandGlobalPath(GlobalConfigEnvironment env, string template)
+    {
+        var path = AgentPaths.Expand(template, name => name.ToUpperInvariant() switch
+        {
+            "USERPROFILE" => env.UserProfile,
+            "APPDATA" => env.AppData,
+            "LOCALAPPDATA" => env.LocalAppData,
+            "CODEX_HOME" => ResolveEnvHome(env, "CODEX_HOME", Path.Combine(env.UserProfile, ".codex")),
+            "GROK_HOME" => ResolveEnvHome(env, "GROK_HOME", Path.Combine(env.UserProfile, ".grok")),
+            "COPILOT_HOME" => ResolveEnvHome(env, "COPILOT_HOME", Path.Combine(env.UserProfile, ".copilot")),
+            "PI_CODING_AGENT_DIR" => ResolveEnvHome(env, "PI_CODING_AGENT_DIR", Path.Combine(env.UserProfile, ".pi", "agent")),
+            "T3CODE_HOME" => ResolveEnvHome(env, "T3CODE_HOME", Path.Combine(env.UserProfile, ".t3")),
+            _ => env.GetEnvironmentVariable(name)
+        });
+        if (path == null || !Path.IsPathFullyQualified(path))
+            throw new ArgumentException($"Cannot resolve absolute global MCP path '{template}'.");
+        return path;
+    }
 
     private static string ResolveEnvHome(
         GlobalConfigEnvironment environment,

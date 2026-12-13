@@ -10,14 +10,17 @@ public sealed record ProjectLauncher(string FileName, string Content, string Mar
 /// <summary>One host's link format. Use a stable owner and marker across writes and removals.</summary>
 public sealed partial class McpConfigManager
 {
+    public Targets Catalog { get; }
     private readonly string owner;
     private readonly string blockLabel;
     private readonly ProjectLauncher? launcher;
     private readonly Action<string>? validateProject;
     private static readonly UTF8Encoding Utf8 = new(false);
 
-    public McpConfigManager(string owner, ProjectLauncher? launcher = null, Action<string>? validateProject = null)
+    public McpConfigManager(string owner, ProjectLauncher? launcher = null, Action<string>? validateProject = null,
+        Targets? targets = null)
     {
+        Catalog = targets ?? BuiltIn;
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         if (owner.Contains('\r') || owner.Contains('\n'))
             throw new ArgumentException("Expected a single line.", nameof(owner));
@@ -38,7 +41,7 @@ public sealed partial class McpConfigManager
         var project = NormalizeDirectory(directory);
         if (!Directory.Exists(project))
             throw new DirectoryNotFoundException(project);
-        var selected = ResolveTargets(selectedTargetPaths);
+        var selected = ResolveTargets(selectedTargetPaths, Catalog.Projects);
         if (selected.Count == 0)
             return RemoveProject(project, server, marker);
         validateProject?.Invoke(project);
@@ -67,14 +70,14 @@ public sealed partial class McpConfigManager
 
     public static IReadOnlyList<string> ListWrittenTargetPaths(
         string projectDirectory,
-        string serverName)
+        string serverName, IReadOnlyList<Target>? targets = null)
     {
         if (string.IsNullOrWhiteSpace(projectDirectory) || !Directory.Exists(projectDirectory))
             return [];
 
         var project = NormalizeDirectory(projectDirectory);
         var written = new List<string>();
-        foreach (var target in All)
+        foreach (var target in targets ?? All)
         {
             if (ContainsServer(project, target, serverName))
                 written.Add(target.RelativePath);
@@ -83,10 +86,11 @@ public sealed partial class McpConfigManager
         return written;
     }
 
-    public static IReadOnlyList<string> ListGlobalTargets(string serverName, GlobalConfigEnvironment? environment = null)
+    public static IReadOnlyList<string> ListGlobalTargets(string serverName, GlobalConfigEnvironment? environment = null,
+        IReadOnlyList<GlobalTarget>? targets = null)
     {
         var env = environment ?? GlobalConfigEnvironment.Current;
-        return GlobalAll.Where(t => ContainsGlobalServer(t, env, serverName)).Select(t => t.Id).ToArray();
+        return (targets ?? GlobalAll).Where(t => ContainsGlobalServer(t, env, serverName)).Select(t => t.Id).ToArray();
     }
 
     public IReadOnlyList<string> WriteGlobal(McpServerDefinition server,
@@ -96,7 +100,7 @@ public sealed partial class McpConfigManager
         var env = environment ?? GlobalConfigEnvironment.Current;
         var selected = ResolveGlobalTargets(selectedTargetIds);
         var direct = new McpServerDefinition(server.Name, server.Command with { WorkingDirectory = null }, server.Approval);
-        foreach (var target in GlobalAll)
+        foreach (var target in Catalog.Globals)
         {
             foreach (var path in target.ResolvePaths(env))
                 UpdateConfig(path, target.AsTarget(), marker ?? server.Name, direct, selected.Contains(target));
@@ -107,14 +111,14 @@ public sealed partial class McpConfigManager
     public void RemoveGlobal(McpServerDefinition server, GlobalConfigEnvironment? environment = null,
         string? marker = null) => WriteGlobal(server, [], environment, marker);
 
-    private static IReadOnlyList<GlobalTarget> ResolveGlobalTargets(
+    private IReadOnlyList<GlobalTarget> ResolveGlobalTargets(
         IReadOnlyCollection<string>? selectedTargetIds)
     {
         if (selectedTargetIds is null)
-            return GlobalAll;
+            return Catalog.Globals;
 
         var selected = new HashSet<string>(selectedTargetIds, StringComparer.OrdinalIgnoreCase);
-        return GlobalAll
+        return Catalog.Globals
             .Where(target => selected.Contains(target.Id))
             .ToArray();
     }
@@ -240,7 +244,7 @@ public sealed partial class McpConfigManager
     private void UpdateProjectTargets(string projectDirectory, string marker, McpServerDefinition server,
         IReadOnlyList<Target> selected, HashSet<string>? preserve)
     {
-        foreach (var target in All)
+        foreach (var target in Catalog.Projects)
         {
             var path = target.ResolvePath(projectDirectory);
             var folder = Path.GetFileName(Path.GetDirectoryName(path)!);
@@ -301,7 +305,7 @@ public sealed partial class McpConfigManager
 
     private bool ProjectReferencesLauncher(string projectDirectory)
     {
-        foreach (var target in All)
+        foreach (var target in Catalog.Projects)
         {
             var path = target.ResolvePath(projectDirectory);
             if (File.Exists(path)
@@ -320,13 +324,13 @@ public sealed partial class McpConfigManager
         claudeMd.Contains("@AGENTS.md", StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyList<Target> ResolveTargets(
-        IReadOnlyCollection<string>? selectedTargetPaths)
+        IReadOnlyCollection<string>? selectedTargetPaths, IReadOnlyList<Target>? targets = null)
     {
         if (selectedTargetPaths is null)
-            return All;
+            return targets ?? All;
 
         var selected = new HashSet<string>(selectedTargetPaths, StringComparer.OrdinalIgnoreCase);
-        return All
+        return (targets ?? All)
             .Where(target => selected.Contains(target.RelativePath))
             .ToArray();
     }

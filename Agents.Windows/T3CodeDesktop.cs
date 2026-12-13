@@ -33,13 +33,15 @@ public partial class T3CodeDesktop
 
     public static Task<OpenResult> OpenWorkspaceAsync(
         string workspace,
-        CancellationToken cancellationToken, AgentCliLocator? locator = null) =>
-        new T3CodeDesktop().OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken);
+        CancellationToken cancellationToken, AgentCliLocator? locator = null, string? executable = null) =>
+        new T3CodeDesktop().OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken, executable);
 
-    public async Task<OpenResult> OpenAsync(string workspace, AgentCliLocator locator, CancellationToken cancellationToken)
+    public async Task<OpenResult> OpenAsync(string workspace, AgentCliLocator locator, CancellationToken cancellationToken,
+        string? executable = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var cli = locator.FindT3CodeCli();
+        var isCli = string.Equals(Path.GetExtension(executable), ".cmd", StringComparison.OrdinalIgnoreCase);
+        var cli = isCli ? executable : locator.FindT3CodeCli();
         string? lastError = null;
         if (cli is not null)
         {
@@ -51,7 +53,7 @@ public partial class T3CodeDesktop
 
         // Unreachable is by far the common failure, but the CLI's wording is not a contract, so
         // any failure gets the app started. A second instance only reveals the running window.
-        var app = locator.FindT3CodeDesktop();
+        var app = !isCli && executable != null ? executable : locator.FindT3CodeDesktop();
         if (app is null)
             return new OpenResult(false, lastError);
 

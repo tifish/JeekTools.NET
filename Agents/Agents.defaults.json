@@ -1,0 +1,620 @@
+{
+  "Providers": [
+    {
+      "Id": "antigravity",
+      "DisplayName": "Antigravity",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "agy.exe",
+              "agy.cmd",
+              "agy"
+            ],
+            "Paths": [
+              "%LOCALAPPDATA%/agy/bin/agy.exe",
+              "%LOCALAPPDATA%/agy/bin/agy"
+            ]
+          },
+          "Launch": {},
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "irm https://antigravity.google/cli/install.ps1 | iex",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "irm https://antigravity.google/cli/install.ps1 | iex"
+            ]
+          }
+        },
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "LaunchModes": [
+            "Desktop"
+          ],
+          "Probe": {
+            "Paths": [
+              "%LOCALAPPDATA%/Programs/Antigravity/Antigravity.exe"
+            ]
+          },
+          "Launch": {
+            "Arguments": [
+              "{workspace}"
+            ]
+          },
+          "Install": {
+            "Kind": "DownloadPage",
+            "DownloadUrl": "https://antigravity.google/download"
+          }
+        },
+        {
+          "Id": "ide",
+          "Surface": "Ide",
+          "DisplayName": "IDE",
+          "LaunchModes": [
+            "Ide"
+          ],
+          "Probe": {
+            "Paths": [
+              "%LOCALAPPDATA%/Programs/Antigravity IDE/Antigravity IDE.exe",
+              "%LOCALAPPDATA%/Programs/Antigravity/Antigravity IDE.exe",
+              "%ProgramFiles%/Google/Antigravity/Antigravity IDE.exe"
+            ]
+          },
+          "Launch": {
+            "Arguments": [
+              "{workspace}"
+            ]
+          },
+          "Install": {
+            "Kind": "DownloadPage",
+            "DownloadUrl": "https://antigravity.google/download"
+          }
+        }
+      ]
+    },
+    {
+      "Id": "claude",
+      "DisplayName": "Claude",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "claude.exe",
+              "claude.cmd",
+              "claude"
+            ],
+            "Paths": [
+              "%USERPROFILE%/.local/bin/claude.exe",
+              "%USERPROFILE%/.local/bin/claude",
+              "%APPDATA%/npm/claude.cmd",
+              "%APPDATA%/npm/claude.exe"
+            ]
+          },
+          "Launch": {
+            "AllowServer": [
+              "--allowedTools",
+              "{tools_csv}"
+            ],
+            "AllowSelectedTools": [
+              "--allowedTools",
+              "{tools_csv}"
+            ],
+            "ToolTemplate": "mcp__{server}__{tool}"
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "irm https://claude.ai/install.ps1 | iex",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "irm https://claude.ai/install.ps1 | iex"
+            ]
+          }
+        },
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "LaunchModes": [
+            "Desktop"
+          ],
+          "Probe": {
+            "Schemes": [
+              "claude"
+            ],
+            "Strategy": "protocol-only"
+          },
+          "Launch": {
+            "DeepLink": "claude://code/new?folder={workspace_uri}"
+          },
+          "Install": {
+            "Kind": "DownloadPage",
+            "DownloadUrl": "https://claude.com/download"
+          },
+          "SupportsNewConversation": true
+        }
+      ]
+    },
+    {
+      "Id": "codex",
+      "DisplayName": "Codex",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "codex.exe",
+              "codex.cmd",
+              "codex"
+            ],
+            "Paths": [
+              "%LOCALAPPDATA%/Programs/OpenAI/Codex/bin/codex.exe",
+              "%APPDATA%/npm/codex.cmd",
+              "%APPDATA%/npm/codex.exe"
+            ]
+          },
+          "Launch": {
+            "Arguments": [
+              "--no-alt-screen"
+            ],
+            "Strategy": "codex-elevated-no-daemon"
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "irm https://chatgpt.com/codex/install.ps1 | iex",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "irm https://chatgpt.com/codex/install.ps1 | iex"
+            ]
+          }
+        },
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "LaunchModes": [
+            "Desktop"
+          ],
+          "Probe": {
+            "Executables": [
+              "codex.exe",
+              "codex.cmd",
+              "codex"
+            ],
+            "Paths": [
+              "%LOCALAPPDATA%/Programs/OpenAI/Codex/bin/codex.exe",
+              "%APPDATA%/npm/codex.cmd",
+              "%APPDATA%/npm/codex.exe"
+            ],
+            "Schemes": [
+              "codex"
+            ]
+          },
+          "Launch": {
+            "DeepLink": "codex://threads/new?path={workspace_uri}",
+            "Arguments": [
+              "app",
+              "{workspace}"
+            ],
+            "InstallerFallback": true
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "irm https://chatgpt.com/codex/install.ps1 | iex",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "irm https://chatgpt.com/codex/install.ps1 | iex"
+            ]
+          },
+          "SupportsNewConversation": true
+        }
+      ]
+    },
+    {
+      "Id": "copilot",
+      "DisplayName": "GitHub Copilot",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "copilot.exe",
+              "copilot.cmd",
+              "copilot"
+            ],
+            "Paths": [
+              "%APPDATA%/npm/copilot.cmd",
+              "%APPDATA%/npm/copilot.exe",
+              "%LOCALAPPDATA%/Microsoft/WinGet/Links/copilot.exe"
+            ]
+          },
+          "Launch": {
+            "AllowServer": [
+              "--allow-tool={server}"
+            ]
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "winget install GitHub.Copilot",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "winget install GitHub.Copilot"
+            ]
+          }
+        },
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "LaunchModes": [
+            "Desktop"
+          ],
+          "Probe": {},
+          "Launch": {
+            "WebUrl": "https://github.com/copilot/app/launch?open=ghapp%3A%2F%2F"
+          },
+          "Install": {
+            "Kind": "DownloadPage",
+            "DownloadUrl": "https://github.com/copilot/app"
+          },
+          "SupportsWorkspace": false
+        }
+      ]
+    },
+    {
+      "Id": "grok",
+      "DisplayName": "Grok",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "grok.exe",
+              "grok.cmd",
+              "grok"
+            ],
+            "Paths": [
+              "%USERPROFILE%/.grok/bin/grok.exe",
+              "%USERPROFILE%/.grok/bin/grok",
+              "%LOCALAPPDATA%/grok/bin/grok.exe"
+            ]
+          },
+          "Launch": {
+            "AllowServer": [
+              "--allow",
+              "MCPTool({server}__{tool})"
+            ],
+            "AllowSelectedTools": [
+              "--allow",
+              "MCPTool({server}__{tool})"
+            ]
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "irm https://x.ai/cli/unified/install.ps1 | iex",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "irm https://x.ai/cli/unified/install.ps1 | iex"
+            ]
+          }
+        },
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "LaunchModes": [
+            "Desktop"
+          ],
+          "Probe": {
+            "Paths": [
+              "%LOCALAPPDATA%/Programs/Grok Build/Grok Build.exe",
+              "%ProgramFiles%/Grok Build/Grok Build.exe",
+              "%LOCALAPPDATA%/Programs/Cursor/Cursor.exe",
+              "%ProgramFiles%/Cursor/Cursor.exe"
+            ],
+            "Executables": [
+              "Grok Build.exe",
+              "grok-build.cmd",
+              "Cursor.exe",
+              "cursor.cmd"
+            ],
+            "Schemes": [
+              "grok-build",
+              "cursor"
+            ],
+            "Strategy": "grok-desktop"
+          },
+          "Launch": {
+            "Arguments": [
+              "{workspace}"
+            ]
+          },
+          "Install": {
+            "Kind": "DownloadPage",
+            "DownloadUrl": "https://grok.com/product/download#build"
+          }
+        }
+      ]
+    },
+    {
+      "Id": "opencode",
+      "DisplayName": "OpenCode",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "opencode.exe",
+              "opencode.cmd",
+              "opencode"
+            ],
+            "Paths": [
+              "%USERPROFILE%/.opencode/bin/opencode.exe",
+              "%APPDATA%/npm/opencode.cmd",
+              "%APPDATA%/npm/opencode.exe"
+            ]
+          },
+          "Launch": {},
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "npm install -g opencode-ai",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "npm install -g opencode-ai"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "Id": "pi",
+      "DisplayName": "Pi",
+      "Surfaces": [
+        {
+          "Id": "terminal",
+          "Surface": "Terminal",
+          "DisplayName": "CLI",
+          "LaunchModes": [
+            "EmbeddedTerminal",
+            "ExternalTerminal"
+          ],
+          "Probe": {
+            "Executables": [
+              "pi.exe",
+              "pi.cmd",
+              "pi"
+            ],
+            "Paths": [
+              "%APPDATA%/npm/pi.cmd",
+              "%APPDATA%/npm/pi.exe"
+            ]
+          },
+          "Launch": {
+            "Strategy": "pi-extension"
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "npm install -g --ignore-scripts @earendil-works/pi-coding-agent"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "Id": "t3-code",
+      "DisplayName": "T3 Code",
+      "Surfaces": [
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "LaunchModes": [
+            "Desktop"
+          ],
+          "Probe": {
+            "Strategy": "t3-code"
+          },
+          "Launch": {
+            "Strategy": "t3-code-app"
+          },
+          "Install": {
+            "Kind": "DownloadPage",
+            "DownloadUrl": "https://t3.codes/download"
+          }
+        }
+      ]
+    }
+  ],
+  "ProjectTargets": [
+    {
+      "Id": "antigravity",
+      "Label": "Antigravity (CLI / 2.0 / IDE)",
+      "Format": "Json",
+      "Path": ".agents/mcp_config.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "shared",
+      "Label": "Claude Code / Desktop, Copilot CLI / Desktop, Pi extension",
+      "Format": "Json",
+      "IncludeAllTools": true,
+      "Path": ".mcp.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "codex",
+      "Label": "Codex",
+      "Format": "Toml",
+      "Path": ".codex/config.toml",
+      "SupportsApprovalMode": true
+    },
+    {
+      "Id": "grok",
+      "Label": "Grok CLI",
+      "Format": "Toml",
+      "Path": ".grok/config.toml"
+    },
+    {
+      "Id": "grok-desktop",
+      "Label": "Grok Desktop",
+      "Format": "Json",
+      "Path": ".cursor/mcp.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "opencode",
+      "Label": "OpenCode",
+      "Format": "Json",
+      "Path": "opencode.json",
+      "JsonRootKey": "mcp",
+      "JsonEntryStyle": "OpenCodeLocal"
+    }
+  ],
+  "GlobalTargets": [
+    {
+      "Id": "antigravity",
+      "Label": "Antigravity (CLI / 2.0 / IDE)",
+      "Format": "Json",
+      "Path": "%USERPROFILE%/.gemini/config/mcp_config.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "antigravity-t3",
+      "Label": "Antigravity (T3 Code)",
+      "Format": "Json",
+      "Strategy": "t3-code-antigravity",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "claude-code",
+      "Label": "Claude Code",
+      "Format": "Json",
+      "Path": "%USERPROFILE%/.claude.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "claude-desktop",
+      "Label": "Claude Desktop",
+      "Format": "Json",
+      "Strategy": "claude-desktop-msix",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "codex",
+      "Label": "Codex",
+      "Format": "Toml",
+      "Path": "%CODEX_HOME%/config.toml",
+      "SupportsApprovalMode": true
+    },
+    {
+      "Id": "copilot",
+      "Label": "GitHub Copilot (CLI / Desktop)",
+      "Format": "Json",
+      "IncludeAllTools": true,
+      "Path": "%COPILOT_HOME%/mcp-config.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "grok",
+      "Label": "Grok CLI",
+      "Format": "Toml",
+      "Path": "%GROK_HOME%/config.toml"
+    },
+    {
+      "Id": "grok-desktop",
+      "Label": "Grok Desktop",
+      "Format": "Json",
+      "Path": "%USERPROFILE%/.cursor/mcp.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
+      "Id": "opencode",
+      "Label": "OpenCode",
+      "Format": "Json",
+      "Path": "%USERPROFILE%/.config/opencode/opencode.json",
+      "JsonRootKey": "mcp",
+      "JsonEntryStyle": "OpenCodeLocal"
+    },
+    {
+      "Id": "pi",
+      "Label": "Pi",
+      "Format": "Json",
+      "Path": "%PI_CODING_AGENT_DIR%/mcp.json",
+      "JsonRootKey": "mcpServers"
+    }
+  ]
+}

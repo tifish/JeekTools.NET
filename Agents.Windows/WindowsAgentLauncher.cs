@@ -19,9 +19,9 @@ public sealed class WindowsAgentLauncher(AgentCliLocator locator) : IAgentLaunch
         var request = plan.Request;
         var directory = request.WorkspaceDirectory;
         Directory.CreateDirectory(directory);
-        if (plan.Provider.Provider.Id == WindowsAgents.Id(AgentCliKind.T3Code))
+        if (plan.Instructions == "t3 app")
         {
-            var result = await T3CodeDesktop.OpenWorkspaceAsync(directory, cancellationToken, locator).ConfigureAwait(false);
+            var result = await T3CodeDesktop.OpenWorkspaceAsync(directory, cancellationToken, locator, plan.Provider.ExecutablePath).ConfigureAwait(false);
             return new(result.Success ? AgentLaunchStatus.ExternalOpened : AgentLaunchStatus.Failed, Message: result.Detail);
         }
         if (plan.LauncherUri != null)
