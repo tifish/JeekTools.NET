@@ -171,14 +171,14 @@ public sealed class PackageDownloader
         while (true)
         {
             int read;
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            readCts.CancelAfter(_options.DownloadIdleTimeout);
             try
             {
-                read = await input.ReadAsync(buffer.AsMemory(), cancellationToken)
-                    .AsTask()
-                    .WaitAsync(_options.DownloadIdleTimeout, cancellationToken)
+                read = await input.ReadAsync(buffer.AsMemory(), readCts.Token)
                     .ConfigureAwait(false);
             }
-            catch (TimeoutException)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new TimeoutException(
                     $"No download data received for {_options.DownloadIdleTimeout.TotalSeconds:0} seconds.");

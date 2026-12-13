@@ -35,6 +35,7 @@ public sealed class LanDiscoveryBeacon : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private UdpClient? _udp;
     private Task? _listenTask;
+    private int _disposed;
 
     public LanDiscoveryBeacon(
         string service,
@@ -56,12 +57,13 @@ public sealed class LanDiscoveryBeacon : IDisposable
 
     public void Start()
     {
-        if (_udp is not null)
+        if (Volatile.Read(ref _disposed) != 0 || _udp is not null)
             return;
 
+        UdpClient? udp = null;
         try
         {
-            var udp = new UdpClient(AddressFamily.InterNetwork);
+            udp = new UdpClient(AddressFamily.InterNetwork);
             udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             udp.Client.Bind(new IPEndPoint(IPAddress.Any, _discoveryPort));
             try
@@ -74,10 +76,12 @@ public sealed class LanDiscoveryBeacon : IDisposable
             }
 
             _udp = udp;
-            _listenTask = Task.Run(() => ListenLoopAsync(udp, _cts.Token));
+            udp = null;
+            _listenTask = Task.Run(() => ListenLoopAsync(_udp, _cts.Token));
         }
         catch (Exception ex)
         {
+            udp?.Dispose();
             _onWarning?.Invoke($"Could not start LAN discovery beacon on UDP {_discoveryPort}", ex);
         }
     }
@@ -225,9 +229,13 @@ public sealed class LanDiscoveryBeacon : IDisposable
                     Hosts: hosts,
                     Nonce: replyNonce);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
@@ -240,7 +248,10 @@ public sealed class LanDiscoveryBeacon : IDisposable
 
     public void Dispose()
     {
-        _cts.Cancel();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        try { _cts.Cancel(); }
+        catch { /* best effort */ }
         try { _udp?.Dispose(); }
         catch { /* best effort */ }
         _udp = null;

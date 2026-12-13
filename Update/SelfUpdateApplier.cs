@@ -65,8 +65,12 @@ public static class SelfUpdateApplier
         {
             if (waitProcessId is > 0)
             {
-                try { Process.GetProcessById(waitProcessId.Value).WaitForExit(15_000); }
-                catch (ArgumentException) { }
+                try
+                {
+                    using var oldProcess = Process.GetProcessById(waitProcessId.Value);
+                    oldProcess.WaitForExit(15_000);
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
 
             var filter = isPayloadFile ?? IsDefaultPayloadFile;
@@ -320,8 +324,9 @@ public static class SelfUpdateApplier
         {
             var fullStage = Path.GetFullPath(stagingRoot).TrimEnd('\\', '/');
             var fullApp = Path.GetFullPath(currentAppDir).TrimEnd('\\', '/');
-            if (Directory.Exists(fullStage)
-                && !fullApp.StartsWith(fullStage, StringComparison.OrdinalIgnoreCase))
+            var insideStaging = string.Equals(fullApp, fullStage, StringComparison.OrdinalIgnoreCase)
+                || fullApp.StartsWith(fullStage + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            if (Directory.Exists(fullStage) && !insideStaging)
             {
                 Directory.Delete(fullStage, recursive: true);
             }

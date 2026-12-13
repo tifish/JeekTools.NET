@@ -344,9 +344,11 @@ public static class MeshTrust
                     if (incomingUpdated > oldUpdated || (oldPin.Length == 0 && newPin.Length > 0))
                     {
                         if (ReadString(incoming["introducedBy"]).Length == 0)
-                            incoming["introducedBy"] = ReadString(existing["introducedBy"]).Length > 0
-                                ? existing["introducedBy"]!.DeepClone()
-                                : introducerName;
+                        {
+                            var keepIntroducer = ReadString(existing["introducedBy"]);
+                            if (keepIntroducer.Length == 0) keepIntroducer = introducerName;
+                            if (keepIntroducer.Length > 0) incoming["introducedBy"] = keepIntroducer;
+                        }
                         mergedDir[id] = incoming;
                         if (IsConnectable(incoming)) discovered.Add(incoming.DeepClone().AsObject());
                     }
@@ -381,7 +383,7 @@ public static class MeshTrust
     {
         if (ep is null) return false;
         var host = ReadString(ep["host"]).Trim();
-        var port = (int)ReadLong(ep["port"]);
+        var port = ReadLong(ep["port"]);
         return host.Length is >= 1 and <= 253 && port is >= 1 and <= 65535;
     }
 
