@@ -321,10 +321,18 @@
             "Desktop"
           ],
           "Probe": {
-            "Strategy": "gamebuddy"
+            "Strategy": "t3-code-app",
+            "Paths": [
+              "%GAMEBUDDY_DATA_ROOT%/t3/bin/gamebuddy.cmd",
+              "%LOCALAPPDATA%/GameBuddy/data/t3/bin/gamebuddy.cmd",
+              "%LOCALAPPDATA%/Programs/GameBuddy/GameBuddy.exe"
+            ],
+            "Schemes": [
+              "gamebuddy"
+            ]
           },
           "Launch": {
-            "Strategy": "gamebuddy-app"
+            "Strategy": "t3-code-app"
           },
           "Install": {
             "Kind": "Instructions",
@@ -662,7 +670,7 @@
       "Id": "claude-gamebuddy",
       "Label": "Claude Code (GameBuddy)",
       "Format": "Json",
-      "Path": "%GAMEBUDDY_DATA_ROOT%/claude/.claude.json",
+      "Path": "%LOCALAPPDATA%/GameBuddy/data/claude/.claude.json",
       "JsonRootKey": "mcpServers",
       "RequiresProvider": "gamebuddy"
     },
@@ -684,7 +692,7 @@
       "Id": "codex-gamebuddy",
       "Label": "Codex (GameBuddy)",
       "Format": "Toml",
-      "Path": "%GAMEBUDDY_DATA_ROOT%/codex/config.toml",
+      "Path": "%LOCALAPPDATA%/GameBuddy/data/codex/config.toml",
       "SupportsApprovalMode": true,
       "RequiresProvider": "gamebuddy"
     },

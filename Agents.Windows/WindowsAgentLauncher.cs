@@ -3,7 +3,8 @@ using JeekTools.Agents.Windows.Terminal;
 
 namespace JeekTools.Agents.Windows;
 
-public sealed class WindowsAgentLauncher(AgentCliLocator locator) : IAgentLauncher
+public sealed class WindowsAgentLauncher(AgentCliLocator locator,
+    IReadOnlyDictionary<string, T3CodeDesktop.DesktopProfile>? desktopProfiles = null) : IAgentLauncher
 {
     public static string WorkspacePath(string directory) => Path.GetFullPath(directory);
 
@@ -21,12 +22,10 @@ public sealed class WindowsAgentLauncher(AgentCliLocator locator) : IAgentLaunch
         Directory.CreateDirectory(directory);
         if (plan.Instructions == "t3 app")
         {
-            var result = await T3CodeDesktop.OpenWorkspaceAsync(directory, cancellationToken, locator, plan.Provider.ExecutablePath).ConfigureAwait(false);
-            return new(result.Success ? AgentLaunchStatus.ExternalOpened : AgentLaunchStatus.Failed, Message: result.Detail);
-        }
-        if (plan.Instructions == "gamebuddy app")
-        {
-            var result = await T3CodeDesktop.OpenGameBuddyWorkspaceAsync(directory, cancellationToken, locator, plan.Provider.ExecutablePath).ConfigureAwait(false);
+            var profile = desktopProfiles != null && desktopProfiles.TryGetValue(plan.Provider.Provider.Id, out var configured)
+                ? configured
+                : T3CodeDesktop.T3CodeProfile;
+            var result = await T3CodeDesktop.OpenWorkspaceAsync(directory, cancellationToken, locator, plan.Provider.ExecutablePath, profile).ConfigureAwait(false);
             return new(result.Success ? AgentLaunchStatus.ExternalOpened : AgentLaunchStatus.Failed, Message: result.Detail);
         }
         if (plan.LauncherUri != null)

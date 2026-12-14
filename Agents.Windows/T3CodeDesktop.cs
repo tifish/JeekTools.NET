@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 namespace JeekTools.Agents.Windows;
 
 /// <summary>
-/// Opens a workspace folder in the T3 Code desktop app or a T3 Code derivative such as GameBuddy.
+/// Opens a workspace folder in T3 Code or a T3 Code-compatible desktop host.
 /// Their URI links carry only a prompt, repository, or thread — never a local folder — so the
 /// <c>app</c> CLI launcher each app ships is the one public way in. That command only talks to a
 /// desktop app that is already running (over the app's local control pipe), so a cold start
@@ -30,11 +30,23 @@ public partial class T3CodeDesktop
         static locator => locator.FindT3CodeCli(),
         static locator => locator.FindT3CodeDesktop());
 
-    public static DesktopProfile GameBuddyProfile { get; } = new(
-        "GameBuddy",
-        "gamebuddy app",
-        static locator => locator.FindGameBuddyCli(),
-        static locator => locator.FindGameBuddyDesktop());
+    public static DesktopProfile FromSurface(string displayName, AgentProbeConfig? probe)
+    {
+        if (probe?.Strategy == "t3-code")
+            return T3CodeProfile;
+
+        var cliName = probe?.Paths?
+            .Where(path => path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+            .Select(Path.GetFileNameWithoutExtension)
+            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) is { } name
+            ? $"{name} app"
+            : "t3 app";
+        return new(
+            displayName,
+            cliName,
+            locator => locator.FindT3AppCli(probe),
+            locator => locator.FindT3AppDesktop(probe));
+    }
 
     private readonly DesktopProfile _profile;
 
@@ -58,13 +70,11 @@ public partial class T3CodeDesktop
 
     public static Task<OpenResult> OpenWorkspaceAsync(
         string workspace,
-        CancellationToken cancellationToken, AgentCliLocator? locator = null, string? executable = null) =>
-        new T3CodeDesktop(T3CodeProfile).OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken, executable);
-
-    public static Task<OpenResult> OpenGameBuddyWorkspaceAsync(
-        string workspace,
-        CancellationToken cancellationToken, AgentCliLocator? locator = null, string? executable = null) =>
-        new T3CodeDesktop(GameBuddyProfile).OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken, executable);
+        CancellationToken cancellationToken,
+        AgentCliLocator? locator = null,
+        string? executable = null,
+        DesktopProfile? profile = null) =>
+        new T3CodeDesktop(profile ?? T3CodeProfile).OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken, executable);
 
     public async Task<OpenResult> OpenAsync(string workspace, AgentCliLocator locator, CancellationToken cancellationToken,
         string? executable = null)

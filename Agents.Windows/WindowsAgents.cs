@@ -26,11 +26,6 @@ public enum AgentCliKind
     T3Code,
     Custom,
     DeepSeekHarness,
-
-    /// <summary>
-    /// GameBuddy: a T3 Code derivative desktop host offered in Desktop mode only.
-    /// </summary>
-    GameBuddy,
 }
 
 public static class WindowsAgents
@@ -49,8 +44,12 @@ public static class WindowsAgents
         var patches = effective.ProjectTargets.Where(t => t.Enabled != false && t.Format == McpConfigCatalog.ConfigFormat.CordisPatch)
             .ToDictionary(t => t.Id, t => t.Path!, StringComparer.OrdinalIgnoreCase);
         var providers = effective.Providers.Where(p => p.Enabled != false && p.Surfaces?.Any(s => s.Enabled != false) == true)
-            .Select(p => new WindowsAgentProvider(p, locator, patches, piExtension, isElevated ?? IsElevated));
-        return new(new AgentCatalog(providers, clock), new WindowsAgentLauncher(locator),
+            .Select(p => new WindowsAgentProvider(p, locator, patches, piExtension, isElevated ?? IsElevated))
+            .ToArray();
+        var desktopProfiles = providers
+            .Where(p => p.DesktopAppProfile is not null)
+            .ToDictionary(p => p.Descriptor.Id, p => p.DesktopAppProfile!, StringComparer.OrdinalIgnoreCase);
+        return new(new AgentCatalog(providers, clock), new WindowsAgentLauncher(locator, desktopProfiles),
             targets);
     }
 
@@ -148,6 +147,7 @@ public sealed class WindowsAgentProvider : IAgentProvider
     private readonly Dictionary<string, AgentSurfaceConfig> _surfaces;
     public AgentCliKind Kind { get; }
     public AgentDescriptor Descriptor { get; }
+    public T3CodeDesktop.DesktopProfile? DesktopAppProfile { get; }
 
     internal WindowsAgentProvider(AgentProviderConfig config, AgentCliLocator locator,
         IReadOnlyDictionary<string, string> patches, string? piExtension, Func<bool> isElevated)
@@ -162,6 +162,9 @@ public sealed class WindowsAgentProvider : IAgentProvider
         if (surfaces.DistinctBy(s => s.Surface).Count() != surfaces.Length)
             throw new ArgumentException($"Duplicate surface type for {config.Id}.");
         Descriptor = new(config.Id, config.DisplayName ?? config.Id, surfaces, config.HideWhenUnavailable ?? false);
+        DesktopAppProfile = _surfaces.Values.FirstOrDefault(s => s.Launch?.Strategy == "t3-code-app") is { } t3Surface
+            ? T3CodeDesktop.FromSurface(Descriptor.DisplayName, t3Surface.Probe)
+            : null;
     }
 
     private static AgentSurfaceDescriptor Describe(AgentSurfaceConfig config)
@@ -219,7 +222,6 @@ public sealed class WindowsAgentProvider : IAgentProvider
             return new(request, provider, LauncherUri: new(WindowsAgents.Expand(uri!, request, scheme: provider.LauncherUri!.Scheme)));
         }
         if (launch.Strategy == "t3-code-app") return new(request, provider, Instructions: "t3 app");
-        if (launch.Strategy == "gamebuddy-app") return new(request, provider, Instructions: "gamebuddy app");
         var args = WindowsAgents.Arguments(launch, request, _piExtension, _isElevated);
         if (launch.CordisPatchTarget is { } id && _patches.TryGetValue(id, out var relative))
         {

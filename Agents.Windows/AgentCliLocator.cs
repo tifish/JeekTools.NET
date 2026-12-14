@@ -96,7 +96,6 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
         "PROGRAMFILES" => environment.Folder(Environment.SpecialFolder.ProgramFiles),
         "PROGRAMFILES(X86)" => environment.Folder(Environment.SpecialFolder.ProgramFilesX86),
         "T3CODE_HOME" => EnumerateT3CodeHomes().First(),
-        "GAMEBUDDY_DATA_ROOT" => ResolveGameBuddyDataRoot(),
         _ => environment.Variable(name)
     };
 
@@ -126,8 +125,7 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
                     }
         }
         if (probe.Strategy == "t3-code") return FindT3CodeCli() ?? FindT3CodeDesktop();
-        if (probe.Strategy == "gamebuddy") return FindGameBuddyCli() ?? FindGameBuddyDesktop();
-        if (probe.Strategy is "grok-desktop" or "protocol-only")
+        if (probe.Strategy is "grok-desktop" or "protocol-only" or "t3-code-app")
             foreach (var scheme in probe.Schemes ?? [])
                 if (TryExtractExecutableFromProtocolHandler(scheme) is { } exe) return Resolve(exe);
         return null;
@@ -174,50 +172,51 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
     }
 
     /// <summary>
-    /// Returns the <c>gamebuddy.cmd</c> launcher the GameBuddy desktop app writes into
-    /// <c>%GAMEBUDDY_DATA_ROOT%\t3\bin</c> (default <c>%LOCALAPPDATA%\GameBuddy\data\t3\bin</c>)
-    /// on startup, or <c>null</c>.
+    /// Locates the batch CLI launcher (<c>.cmd</c>) for a T3 Code-compatible desktop host from its probe config.
     /// </summary>
-    public string? FindGameBuddyCli()
+    public string? FindT3AppCli(AgentProbeConfig? probe)
     {
-        var candidate = Path.Combine(ResolveGameBuddyDataRoot(), "t3", "bin", "gamebuddy.cmd");
-        return environment.Exists(candidate) ? candidate : null;
+        if (probe?.Strategy == "t3-code")
+            return FindT3CodeCli();
+        if (probe is null)
+            return null;
+
+        foreach (var template in probe.Paths ?? [])
+        {
+            if (!template.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (AgentPaths.Expand(template, Variable) is { } path && environment.Exists(path))
+                return probe.ResolveLinks == false ? path : ResolveRealPath(path, probe.PreserveShims != false);
+        }
+
+        return null;
     }
 
     /// <summary>
-    /// Returns the GameBuddy desktop executable, or <c>null</c> if it is not installed.
-    /// Searches <c>%LOCALAPPDATA%\Programs\GameBuddy</c> first, then falls back to the
-    /// <c>gamebuddy:</c> protocol handler.
+    /// Locates the desktop executable for a T3 Code-compatible desktop host from its probe config.
     /// </summary>
-    public string? FindGameBuddyDesktop()
+    public string? FindT3AppDesktop(AgentProbeConfig? probe)
     {
-        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
-        var installDir = Path.Combine(localAppData, "Programs", "GameBuddy");
-        var exact = Path.Combine(installDir, "GameBuddy.exe");
-        if (environment.Exists(exact))
-            return exact;
-        try
+        if (probe?.Strategy == "t3-code")
+            return FindT3CodeDesktop();
+        if (probe is null)
+            return null;
+
+        foreach (var template in probe.Paths ?? [])
         {
-            if (environment.Files(installDir, "GameBuddy*.exe").FirstOrDefault() is { } file)
-                return file;
-        }
-        catch
-        {
-            // Fall through to the protocol handler.
+            if (template.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (AgentPaths.Expand(template, Variable) is { } path && environment.Exists(path))
+                return probe.ResolveLinks == false ? path : ResolveRealPath(path, probe.PreserveShims != false);
         }
 
-        // The handler command is `"<exe>" "%1"`.
-        return TryExtractExecutableFromProtocolHandler("gamebuddy");
-    }
+        foreach (var scheme in probe.Schemes ?? [])
+        {
+            if (TryExtractExecutableFromProtocolHandler(scheme) is { } exe)
+                return probe.ResolveLinks == false ? exe : ResolveRealPath(exe, probe.PreserveShims != false);
+        }
 
-    private string ResolveGameBuddyDataRoot()
-    {
-        if (environment.Variable("GAMEBUDDY_DATA_ROOT") is { Length: > 0 } configured)
-            return configured.Trim();
-
-        return Path.Combine(
-            environment.Folder(Environment.SpecialFolder.LocalApplicationData),
-            "GameBuddy", "data");
+        return null;
     }
 
     private string? TryExtractExecutableFromProtocolHandler(string scheme)
