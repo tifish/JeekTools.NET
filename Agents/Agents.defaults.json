@@ -311,6 +311,7 @@
     {
       "Id": "gamebuddy",
       "DisplayName": "GameBuddy",
+      "HideWhenUnavailable": true,
       "Surfaces": [
         {
           "Id": "desktop",
@@ -662,7 +663,8 @@
       "Label": "Claude Code (GameBuddy)",
       "Format": "Json",
       "Path": "%GAMEBUDDY_DATA_ROOT%/claude/.claude.json",
-      "JsonRootKey": "mcpServers"
+      "JsonRootKey": "mcpServers",
+      "RequiresProvider": "gamebuddy"
     },
     {
       "Id": "claude-desktop",
@@ -683,7 +685,8 @@
       "Label": "Codex (GameBuddy)",
       "Format": "Toml",
       "Path": "%GAMEBUDDY_DATA_ROOT%/codex/config.toml",
-      "SupportsApprovalMode": true
+      "SupportsApprovalMode": true,
+      "RequiresProvider": "gamebuddy"
     },
     {
       "Id": "deepseek-harness",

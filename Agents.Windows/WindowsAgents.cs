@@ -161,7 +161,7 @@ public sealed class WindowsAgentProvider : IAgentProvider
         var surfaces = _surfaces.Values.Select(Describe).ToArray();
         if (surfaces.DistinctBy(s => s.Surface).Count() != surfaces.Length)
             throw new ArgumentException($"Duplicate surface type for {config.Id}.");
-        Descriptor = new(config.Id, config.DisplayName ?? config.Id, surfaces);
+        Descriptor = new(config.Id, config.DisplayName ?? config.Id, surfaces, config.HideWhenUnavailable ?? false);
     }
 
     private static AgentSurfaceDescriptor Describe(AgentSurfaceConfig config)

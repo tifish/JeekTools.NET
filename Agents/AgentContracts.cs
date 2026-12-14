@@ -22,7 +22,8 @@ public sealed record AgentSurfaceDescriptor(
     IReadOnlyList<AgentLaunchMode> LaunchModes, AgentCapabilities Capabilities);
 
 public sealed record AgentDescriptor(
-    string Id, string DisplayName, IReadOnlyList<AgentSurfaceDescriptor> Surfaces);
+    string Id, string DisplayName, IReadOnlyList<AgentSurfaceDescriptor> Surfaces,
+    bool HideWhenUnavailable = false);
 
 public sealed record AgentCommand(string FileName, IReadOnlyList<string> Arguments);
 

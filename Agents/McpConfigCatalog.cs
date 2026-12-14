@@ -98,7 +98,8 @@ public static class McpConfigCatalog
         string? JsonRootKey = null,
         bool SupportsApprovalMode = false,
         JsonEntryStyle JsonStyle = JsonEntryStyle.Stdio,
-        bool IncludeAllTools = false)
+        bool IncludeAllTools = false,
+        string? RequiresProvider = null)
     {
         public GlobalTarget(
             string id,
@@ -108,7 +109,8 @@ public static class McpConfigCatalog
             string? jsonRootKey = null,
             bool supportsApprovalMode = false,
             JsonEntryStyle jsonStyle = JsonEntryStyle.Stdio,
-            bool includeAllTools = false)
+            bool includeAllTools = false,
+            string? requiresProvider = null)
             : this(
                 id,
                 label,
@@ -117,7 +119,8 @@ public static class McpConfigCatalog
                 jsonRootKey,
                 supportsApprovalMode,
                 jsonStyle,
-                includeAllTools)
+                includeAllTools,
+                requiresProvider)
         {
         }
 
@@ -187,7 +190,7 @@ public static class McpConfigCatalog
             };
             return new(item.Id, item.Label ?? item.Id, item.Format ?? ConfigFormat.Json, resolve,
                 RootKey(item), item.SupportsApprovalMode ?? false, item.JsonEntryStyle ?? JsonEntryStyle.Stdio,
-                item.IncludeAllTools ?? false);
+                item.IncludeAllTools ?? false, item.RequiresProvider);
         }
 
         var projects = effective.ProjectTargets.Where(t => t.Enabled != false).Select(Project).ToArray();

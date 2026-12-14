@@ -7,7 +7,7 @@ using static JeekTools.Agents.McpConfigCatalog;
 namespace JeekTools.Agents;
 
 public sealed record AgentProviderConfig(string Id, string? DisplayName = null,
-    AgentSurfaceConfig[]? Surfaces = null, bool? Enabled = null);
+    AgentSurfaceConfig[]? Surfaces = null, bool? Enabled = null, bool? HideWhenUnavailable = null);
 
 public sealed record AgentSurfaceConfig(string Id, AgentSurface? Surface = null, string? DisplayName = null,
     AgentLaunchMode[]? LaunchModes = null, AgentProbeConfig? Probe = null, AgentLaunchConfig? Launch = null,
@@ -29,7 +29,8 @@ public sealed record AgentInstallConfig(AgentInstallKind? Kind = null, string? D
 /// <summary>Path is project-relative for project targets and an absolute template for global targets.</summary>
 public sealed record McpTargetConfig(string Id, string? Label = null, string? Path = null,
     ConfigFormat? Format = null, string? JsonRootKey = null, JsonEntryStyle? JsonEntryStyle = null,
-    bool? SupportsApprovalMode = null, bool? IncludeAllTools = null, string? Strategy = null, bool? Enabled = null);
+    bool? SupportsApprovalMode = null, bool? IncludeAllTools = null, string? Strategy = null,
+    bool? Enabled = null, string? RequiresProvider = null);
 
 public sealed record AgentRegistryConfig
 {
