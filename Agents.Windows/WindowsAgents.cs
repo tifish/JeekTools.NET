@@ -26,6 +26,11 @@ public enum AgentCliKind
     T3Code,
     Custom,
     DeepSeekHarness,
+
+    /// <summary>
+    /// GameBuddy: a T3 Code derivative desktop host offered in Desktop mode only.
+    /// </summary>
+    GameBuddy,
 }
 
 public static class WindowsAgents
@@ -214,6 +219,7 @@ public sealed class WindowsAgentProvider : IAgentProvider
             return new(request, provider, LauncherUri: new(WindowsAgents.Expand(uri!, request, scheme: provider.LauncherUri!.Scheme)));
         }
         if (launch.Strategy == "t3-code-app") return new(request, provider, Instructions: "t3 app");
+        if (launch.Strategy == "gamebuddy-app") return new(request, provider, Instructions: "gamebuddy app");
         var args = WindowsAgents.Arguments(launch, request, _piExtension, _isElevated);
         if (launch.CordisPatchTarget is { } id && _patches.TryGetValue(id, out var relative))
         {

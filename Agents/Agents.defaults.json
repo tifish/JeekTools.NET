@@ -309,6 +309,30 @@
       ]
     },
     {
+      "Id": "gamebuddy",
+      "DisplayName": "GameBuddy",
+      "Surfaces": [
+        {
+          "Id": "desktop",
+          "Surface": "Desktop",
+          "DisplayName": "Desktop",
+          "LaunchModes": [
+            "Desktop"
+          ],
+          "Probe": {
+            "Strategy": "gamebuddy"
+          },
+          "Launch": {
+            "Strategy": "gamebuddy-app"
+          },
+          "Install": {
+            "Kind": "Instructions",
+            "DisplayText": "Install the GameBuddy desktop app."
+          }
+        }
+      ]
+    },
+    {
       "Id": "copilot",
       "DisplayName": "GitHub Copilot",
       "Surfaces": [
@@ -634,6 +658,13 @@
       "JsonRootKey": "mcpServers"
     },
     {
+      "Id": "claude-gamebuddy",
+      "Label": "Claude Code (GameBuddy)",
+      "Format": "Json",
+      "Path": "%GAMEBUDDY_DATA_ROOT%/claude/.claude.json",
+      "JsonRootKey": "mcpServers"
+    },
+    {
       "Id": "claude-desktop",
       "Label": "Claude Desktop",
       "Format": "Json",
@@ -645,6 +676,13 @@
       "Label": "Codex",
       "Format": "Toml",
       "Path": "%CODEX_HOME%/config.toml",
+      "SupportsApprovalMode": true
+    },
+    {
+      "Id": "codex-gamebuddy",
+      "Label": "Codex (GameBuddy)",
+      "Format": "Toml",
+      "Path": "%GAMEBUDDY_DATA_ROOT%/codex/config.toml",
       "SupportsApprovalMode": true
     },
     {

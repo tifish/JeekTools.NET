@@ -211,6 +211,7 @@ public static class McpConfigCatalog
             "COPILOT_HOME" => ResolveEnvHome(env, "COPILOT_HOME", Path.Combine(env.UserProfile, ".copilot")),
             "PI_CODING_AGENT_DIR" => ResolveEnvHome(env, "PI_CODING_AGENT_DIR", Path.Combine(env.UserProfile, ".pi", "agent")),
             "T3CODE_HOME" => ResolveEnvHome(env, "T3CODE_HOME", Path.Combine(env.UserProfile, ".t3")),
+            "GAMEBUDDY_DATA_ROOT" => ResolveEnvHome(env, "GAMEBUDDY_DATA_ROOT", Path.Combine(env.LocalAppData, "GameBuddy", "data")),
             _ => env.GetEnvironmentVariable(name)
         });
         if (path == null || !Path.IsPathFullyQualified(path))

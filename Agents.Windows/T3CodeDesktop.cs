@@ -8,14 +8,39 @@ using System.Threading.Tasks;
 namespace JeekTools.Agents.Windows;
 
 /// <summary>
-/// Opens a workspace folder in the T3 Code desktop app. Its <c>t3code:</c> links carry only a
-/// prompt, repository, or thread — never a local folder — so the <c>t3 app</c> command the app
-/// ships is the one public way in. That command only talks to a desktop app that is already
-/// running (over the app's local control pipe), so a cold start launches the app and retries.
+/// Opens a workspace folder in the T3 Code desktop app or a T3 Code derivative such as GameBuddy.
+/// Their URI links carry only a prompt, repository, or thread — never a local folder — so the
+/// <c>app</c> CLI launcher each app ships is the one public way in. That command only talks to a
+/// desktop app that is already running (over the app's local control pipe), so a cold start
+/// launches the app and retries.
 /// </summary>
 public partial class T3CodeDesktop
 {
     public sealed record OpenResult(bool Success, string? Detail);
+
+    public sealed record DesktopProfile(
+        string DisplayName,
+        string CommandName,
+        Func<AgentCliLocator, string?> FindCli,
+        Func<AgentCliLocator, string?> FindDesktop);
+
+    public static DesktopProfile T3CodeProfile { get; } = new(
+        "T3 Code",
+        "t3 app",
+        static locator => locator.FindT3CodeCli(),
+        static locator => locator.FindT3CodeDesktop());
+
+    public static DesktopProfile GameBuddyProfile { get; } = new(
+        "GameBuddy",
+        "gamebuddy app",
+        static locator => locator.FindGameBuddyCli(),
+        static locator => locator.FindGameBuddyDesktop());
+
+    private readonly DesktopProfile _profile;
+
+    public T3CodeDesktop() : this(T3CodeProfile) { }
+
+    public T3CodeDesktop(DesktopProfile profile) => _profile = profile;
 
     /// <summary>
     /// How long a cold-started app gets to bring up its control pipe. A failed attempt returns
@@ -26,7 +51,7 @@ public partial class T3CodeDesktop
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(1);
 
     /// <summary>
-    /// Upper bound for one <c>t3 app</c> run. The command waits up to 17 s for the app to
+    /// Upper bound for one <c>app</c> CLI run. The command waits up to 17 s for the app to
     /// answer, which includes creating the project and opening its thread.
     /// </summary>
     private static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(30);
@@ -34,14 +59,19 @@ public partial class T3CodeDesktop
     public static Task<OpenResult> OpenWorkspaceAsync(
         string workspace,
         CancellationToken cancellationToken, AgentCliLocator? locator = null, string? executable = null) =>
-        new T3CodeDesktop().OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken, executable);
+        new T3CodeDesktop(T3CodeProfile).OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken, executable);
+
+    public static Task<OpenResult> OpenGameBuddyWorkspaceAsync(
+        string workspace,
+        CancellationToken cancellationToken, AgentCliLocator? locator = null, string? executable = null) =>
+        new T3CodeDesktop(GameBuddyProfile).OpenAsync(workspace, locator ?? AgentCliLocator.Default, cancellationToken, executable);
 
     public async Task<OpenResult> OpenAsync(string workspace, AgentCliLocator locator, CancellationToken cancellationToken,
         string? executable = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var isCli = string.Equals(Path.GetExtension(executable), ".cmd", StringComparison.OrdinalIgnoreCase);
-        var cli = isCli ? executable : locator.FindT3CodeCli();
+        var cli = isCli ? executable : _profile.FindCli(locator);
         string? lastError = null;
         if (cli is not null)
         {
@@ -53,7 +83,7 @@ public partial class T3CodeDesktop
 
         // Unreachable is by far the common failure, but the CLI's wording is not a contract, so
         // any failure gets the app started. A second instance only reveals the running window.
-        var app = !isCli && executable != null ? executable : locator.FindT3CodeDesktop();
+        var app = !isCli && executable != null ? executable : _profile.FindDesktop(locator);
         if (app is null)
             return new OpenResult(false, lastError);
 
@@ -71,7 +101,7 @@ public partial class T3CodeDesktop
 
                 // The app writes its launcher on startup, so an install never opened before gains
                 // one now.
-                cli ??= locator.FindT3CodeCli();
+                cli ??= _profile.FindCli(locator);
                 if (cli is not null)
                 {
                     var attempt = await RunAppCommandAsync(cli, workspace, coldStart.Token)
@@ -84,7 +114,7 @@ public partial class T3CodeDesktop
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new OpenResult(false, lastError ?? "T3 Code startup timed out.");
+            return new OpenResult(false, lastError ?? $"{_profile.DisplayName} startup timed out.");
         }
     }
 
@@ -93,14 +123,16 @@ public partial class T3CodeDesktop
         error = null;
         try
         {
-            Process.Start(new ProcessStartInfo
+            var start = new ProcessStartInfo
             {
                 FileName = exePath,
                 UseShellExecute = false,
                 // Not the workspace: a long-lived process's current directory would keep the
                 // folder from being renamed or deleted.
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? "",
-            })?.Dispose();
+            };
+            start.Environment.Remove("ELECTRON_RUN_AS_NODE");
+            Process.Start(start)?.Dispose();
             return true;
         }
         catch (Exception ex)
@@ -169,7 +201,7 @@ public partial class T3CodeDesktop
 
             await ObserveCancelledReadsAsync(stdout, stderr).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return new OpenResult(false, "t3 app did not finish in time.");
+            return new OpenResult(false, $"{_profile.CommandName} did not finish in time.");
         }
 
         string stdoutText;
@@ -183,13 +215,13 @@ public partial class T3CodeDesktop
         {
             await ObserveCancelledReadsAsync(stdout, stderr).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return new OpenResult(false, "t3 app did not finish in time.");
+            return new OpenResult(false, $"{_profile.CommandName} did not finish in time.");
         }
 
         var output = stdoutText + "\n" + stderrText;
         return process.ExitCode == 0
             ? new OpenResult(true, null)
-            : new OpenResult(false, SummarizeError(output) ?? $"t3 app exited with code {process.ExitCode}.");
+            : new OpenResult(false, SummarizeError(output) ?? $"{_profile.CommandName} exited with code {process.ExitCode}.");
     }
 
     private static async Task ObserveCancelledReadsAsync(Task<string> stdout, Task<string> stderr)

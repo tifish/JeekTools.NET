@@ -96,6 +96,7 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
         "PROGRAMFILES" => environment.Folder(Environment.SpecialFolder.ProgramFiles),
         "PROGRAMFILES(X86)" => environment.Folder(Environment.SpecialFolder.ProgramFilesX86),
         "T3CODE_HOME" => EnumerateT3CodeHomes().First(),
+        "GAMEBUDDY_DATA_ROOT" => ResolveGameBuddyDataRoot(),
         _ => environment.Variable(name)
     };
 
@@ -125,6 +126,7 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
                     }
         }
         if (probe.Strategy == "t3-code") return FindT3CodeCli() ?? FindT3CodeDesktop();
+        if (probe.Strategy == "gamebuddy") return FindGameBuddyCli() ?? FindGameBuddyDesktop();
         if (probe.Strategy is "grok-desktop" or "protocol-only")
             foreach (var scheme in probe.Schemes ?? [])
                 if (TryExtractExecutableFromProtocolHandler(scheme) is { } exe) return Resolve(exe);
@@ -169,6 +171,53 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
 
         // The handler command is `"<exe>" "%1"`.
         return TryExtractExecutableFromProtocolHandler("t3code");
+    }
+
+    /// <summary>
+    /// Returns the <c>gamebuddy.cmd</c> launcher the GameBuddy desktop app writes into
+    /// <c>%GAMEBUDDY_DATA_ROOT%\t3\bin</c> (default <c>%LOCALAPPDATA%\GameBuddy\data\t3\bin</c>)
+    /// on startup, or <c>null</c>.
+    /// </summary>
+    public string? FindGameBuddyCli()
+    {
+        var candidate = Path.Combine(ResolveGameBuddyDataRoot(), "t3", "bin", "gamebuddy.cmd");
+        return environment.Exists(candidate) ? candidate : null;
+    }
+
+    /// <summary>
+    /// Returns the GameBuddy desktop executable, or <c>null</c> if it is not installed.
+    /// Searches <c>%LOCALAPPDATA%\Programs\GameBuddy</c> first, then falls back to the
+    /// <c>gamebuddy:</c> protocol handler.
+    /// </summary>
+    public string? FindGameBuddyDesktop()
+    {
+        var localAppData = environment.Folder(Environment.SpecialFolder.LocalApplicationData);
+        var installDir = Path.Combine(localAppData, "Programs", "GameBuddy");
+        var exact = Path.Combine(installDir, "GameBuddy.exe");
+        if (environment.Exists(exact))
+            return exact;
+        try
+        {
+            if (environment.Files(installDir, "GameBuddy*.exe").FirstOrDefault() is { } file)
+                return file;
+        }
+        catch
+        {
+            // Fall through to the protocol handler.
+        }
+
+        // The handler command is `"<exe>" "%1"`.
+        return TryExtractExecutableFromProtocolHandler("gamebuddy");
+    }
+
+    private string ResolveGameBuddyDataRoot()
+    {
+        if (environment.Variable("GAMEBUDDY_DATA_ROOT") is { Length: > 0 } configured)
+            return configured.Trim();
+
+        return Path.Combine(
+            environment.Folder(Environment.SpecialFolder.LocalApplicationData),
+            "GameBuddy", "data");
     }
 
     private string? TryExtractExecutableFromProtocolHandler(string scheme)

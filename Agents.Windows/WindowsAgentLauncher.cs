@@ -24,6 +24,11 @@ public sealed class WindowsAgentLauncher(AgentCliLocator locator) : IAgentLaunch
             var result = await T3CodeDesktop.OpenWorkspaceAsync(directory, cancellationToken, locator, plan.Provider.ExecutablePath).ConfigureAwait(false);
             return new(result.Success ? AgentLaunchStatus.ExternalOpened : AgentLaunchStatus.Failed, Message: result.Detail);
         }
+        if (plan.Instructions == "gamebuddy app")
+        {
+            var result = await T3CodeDesktop.OpenGameBuddyWorkspaceAsync(directory, cancellationToken, locator, plan.Provider.ExecutablePath).ConfigureAwait(false);
+            return new(result.Success ? AgentLaunchStatus.ExternalOpened : AgentLaunchStatus.Failed, Message: result.Detail);
+        }
         if (plan.LauncherUri != null)
         {
             using var shell = Process.Start(new ProcessStartInfo(plan.LauncherUri.AbsoluteUri) { UseShellExecute = true });
