@@ -169,7 +169,14 @@ public static unsafe partial class ShellLinkHelper
         }
     }
 
-    public static void Create(string lnkPath, string targetPath, string? arguments = null, string? workingDirectory = null, string? description = null)
+    public static void Create(
+        string lnkPath,
+        string targetPath,
+        string? arguments = null,
+        string? workingDirectory = null,
+        string? description = null,
+        string? iconLocation = null,
+        int iconIndex = 0)
     {
         var dir = Path.GetDirectoryName(lnkPath);
         if (!string.IsNullOrEmpty(dir))
@@ -190,6 +197,8 @@ public static unsafe partial class ShellLinkHelper
                 Marshal.ThrowExceptionForHR(link.SetWorkingDirectory(workDir));
             if (!string.IsNullOrEmpty(description))
                 Marshal.ThrowExceptionForHR(link.SetDescription(description));
+            if (!string.IsNullOrEmpty(iconLocation))
+                Marshal.ThrowExceptionForHR(link.SetIconLocation(iconLocation, iconIndex));
 
             Marshal.ThrowExceptionForHR(persistFile.Save(lnkPath, true));
         }
