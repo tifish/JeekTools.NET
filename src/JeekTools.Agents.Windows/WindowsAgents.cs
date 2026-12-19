@@ -1,0 +1,241 @@
+using System.Security.Principal;
+
+namespace JeekTools.Agents.Windows;
+
+/// <summary>Identity of a local agent the AI panel can launch.</summary>
+public enum AgentCliKind
+{
+    /// <summary>
+    /// Google's replacement for Gemini CLI. One agent shipping three programs — the
+    /// <c>agy</c> terminal agent, the 2.0 desktop app, and the IDE — so it is one provider
+    /// whose run mode picks the surface.
+    /// </summary>
+    Antigravity,
+
+    Claude,
+    Codex,
+    Copilot,
+    Grok,
+    OpenCode,
+    Pi,
+
+    /// <summary>
+    /// T3 Code: a desktop host that runs Claude, Codex, and others on a project folder.
+    /// It has no terminal surface of its own, so it is offered in Desktop mode only.
+    /// </summary>
+    T3Code,
+    Custom,
+    DeepSeekHarness,
+}
+
+public static class WindowsAgents
+{
+    private static readonly AgentRegistryConfig Defaults = AgentRegistryConfig.Defaults;
+
+    public static AgentRuntime Create(AgentProbeEnvironment? environment = null,
+        string? piExtension = null, Func<bool>? isElevated = null, TimeProvider? clock = null,
+        AgentRegistryConfig? config = null, IAgentConfigStore? store = null)
+    {
+        if (config != null && store != null) throw new ArgumentException("Specify either config or store.");
+        var overlay = config ?? store?.Load();
+        var effective = overlay == null ? Defaults : AgentRegistryConfig.Merge(Defaults, overlay);
+        var locator = environment == null ? AgentCliLocator.Default : new AgentCliLocator(environment);
+        var targets = McpConfigCatalog.FromConfig(effective);
+        var patches = effective.ProjectTargets.Where(t => t.Enabled != false && t.Format == McpConfigCatalog.ConfigFormat.CordisPatch)
+            .ToDictionary(t => t.Id, t => t.Path!, StringComparer.OrdinalIgnoreCase);
+        var providers = effective.Providers.Where(p => p.Enabled != false && p.Surfaces?.Any(s => s.Enabled != false) == true)
+            .Select(p => new WindowsAgentProvider(p, locator, patches, piExtension, isElevated ?? IsElevated))
+            .ToArray();
+        var desktopProfiles = providers
+            .Where(p => p.DesktopAppProfile is not null)
+            .ToDictionary(p => p.Descriptor.Id, p => p.DesktopAppProfile!, StringComparer.OrdinalIgnoreCase);
+        return new(new AgentCatalog(providers, clock), new WindowsAgentLauncher(locator, desktopProfiles),
+            targets);
+    }
+
+    internal static AgentSurfaceConfig? DefaultSurface(AgentCliKind kind, AgentSurface surface) =>
+        Defaults.Providers.FirstOrDefault(p => p.Id == Id(kind))?.Surfaces?.FirstOrDefault(s => s.Surface == surface);
+
+    public static string Id(AgentCliKind kind) =>
+        kind switch
+        {
+            AgentCliKind.T3Code => "t3-code",
+            AgentCliKind.DeepSeekHarness => "deepseek-harness",
+            _ => kind.ToString().ToLowerInvariant()
+        };
+
+    private static bool IsElevated()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    public static IReadOnlyList<string> BuildInteractiveArguments(AgentCliKind kind,
+        McpServerDefinition? server, string? piExtension, Func<bool>? isElevated = null) =>
+        Arguments(DefaultSurface(kind, AgentSurface.Terminal)?.Launch ?? new(),
+            new(Id(kind), AgentLaunchMode.EmbeddedTerminal, "", server), piExtension, isElevated ?? IsElevated);
+
+    public static string? BuildDesktopProtocolUri(AgentCliKind kind, string workspacePath)
+    {
+        var launch = DefaultSurface(kind, AgentSurface.Desktop)?.Launch;
+        if (string.IsNullOrWhiteSpace(workspacePath) || (launch?.DeepLink ?? launch?.WebUrl) is not { } uri)
+            return null;
+        try { return Expand(uri, new(Id(kind), AgentLaunchMode.Desktop, Path.GetFullPath(workspacePath))); }
+        catch (ArgumentException) { return null; }
+    }
+
+    public static IReadOnlyList<string> BuildDesktopArguments(AgentCliKind kind, string workspacePath) =>
+        string.IsNullOrWhiteSpace(workspacePath) ? [] :
+            Arguments(DefaultSurface(kind, AgentSurface.Desktop)?.Launch ?? new(),
+                new(Id(kind), AgentLaunchMode.Desktop, workspacePath), null, IsElevated);
+
+    internal static string Expand(string template, AgentLaunchRequest request, string? tool = null,
+        string? csv = null, string? scheme = null) =>
+        System.Text.RegularExpressions.Regex.Replace(template, @"\{(\w+)\}", match => match.Groups[1].Value switch
+        {
+            "workspace" => request.WorkspaceDirectory,
+            "workspace_uri" => Uri.EscapeDataString(request.WorkspaceDirectory),
+            "prompt" => request.InitialPrompt ?? "",
+            "resume" => request.ResumeSessionId ?? "",
+            "scheme" => scheme ?? "",
+            "server" => request.McpServer?.Name ?? "",
+            "tool" => tool ?? "",
+            "tools_csv" => csv ?? "",
+            _ => match.Value
+        });
+
+    internal static IReadOnlyList<string> Arguments(AgentLaunchConfig launch, AgentLaunchRequest request,
+        string? piExtension, Func<bool> elevated)
+    {
+        var args = new List<string>();
+        var approval = request.McpServer?.Approval;
+        var tools = approval?.Tools ?? [];
+        var effectiveTools = approval?.Mode == McpApprovalMode.AllowServer && tools.Count == 0
+            ? (IReadOnlyList<string>)["*"]
+            : tools;
+        var csv = approval?.Mode == McpApprovalMode.AllowServer && tools.Count == 0
+            ? (launch.ToolTemplate is { } tpl && tpl.Contains("__{tool}")
+                ? Expand(tpl.Replace("__{tool}", ""), request)
+                : Expand(launch.ToolTemplate ?? "{tool}", request, "*"))
+            : string.Join(',', tools.Select(t => Expand(launch.ToolTemplate ?? "{tool}", request, t)));
+        void Append(string[]? group)
+        {
+            if (group == null || (effectiveTools.Count == 0 && group.Any(a => a.Contains("{tools_csv}")))) return;
+            if (group.Any(a => a.Contains("{tool}")))
+            {
+                foreach (var tool in effectiveTools)
+                    args.AddRange(group.Select(a => Expand(a, request, tool, csv)));
+            }
+            else args.AddRange(group.Select(a => Expand(a, request, csv: csv)));
+        }
+        Append(launch.Arguments);
+        if (launch.Strategy == "codex-elevated-no-daemon" && elevated())
+            args.AddRange(["-c", "features.daemon_auto_start=false"]);
+        if (launch.Strategy == "pi-extension" && !string.IsNullOrWhiteSpace(piExtension))
+            args.AddRange(["--extension", piExtension]);
+        Append(approval?.Mode switch
+        {
+            McpApprovalMode.AllowServer => launch.AllowServer,
+            McpApprovalMode.AllowSelectedTools => launch.AllowSelectedTools,
+            McpApprovalMode.Ask => launch.Ask,
+            McpApprovalMode.ClientDefault => launch.ClientDefault,
+            _ => null
+        });
+        return args;
+    }
+}
+
+public sealed class WindowsAgentProvider : IAgentProvider
+{
+    private readonly AgentCliLocator _locator;
+    private readonly IReadOnlyDictionary<string, string> _patches;
+    private readonly string? _piExtension;
+    private readonly Func<bool> _isElevated;
+    private readonly Dictionary<string, AgentSurfaceConfig> _surfaces;
+    public AgentCliKind Kind { get; }
+    public AgentDescriptor Descriptor { get; }
+    public T3CodeDesktop.DesktopProfile? DesktopAppProfile { get; }
+
+    internal WindowsAgentProvider(AgentProviderConfig config, AgentCliLocator locator,
+        IReadOnlyDictionary<string, string> patches, string? piExtension, Func<bool> isElevated)
+    {
+        Kind = Enum.GetValues<AgentCliKind>().FirstOrDefault(k => WindowsAgents.Id(k) == config.Id, AgentCliKind.Custom);
+        _locator = locator;
+        _patches = patches;
+        _piExtension = piExtension;
+        _isElevated = isElevated;
+        _surfaces = config.Surfaces!.Where(s => s.Enabled != false).ToDictionary(s => s.Id, StringComparer.OrdinalIgnoreCase);
+        var surfaces = _surfaces.Values.Select(Describe).ToArray();
+        if (surfaces.DistinctBy(s => s.Surface).Count() != surfaces.Length)
+            throw new ArgumentException($"Duplicate surface type for {config.Id}.");
+        Descriptor = new(config.Id, config.DisplayName ?? config.Id, surfaces, config.HideWhenUnavailable ?? false);
+        DesktopAppProfile = _surfaces.Values.FirstOrDefault(s => s.Launch?.Strategy == "t3-code-app") is { } t3Surface
+            ? T3CodeDesktop.FromSurface(Descriptor.DisplayName, t3Surface.Probe)
+            : null;
+    }
+
+    private static AgentSurfaceDescriptor Describe(AgentSurfaceConfig config)
+    {
+        var surface = config.Surface ?? (config.Id.Equals("cli", StringComparison.OrdinalIgnoreCase)
+            ? AgentSurface.Terminal : Enum.Parse<AgentSurface>(config.Id, true));
+        AgentLaunchMode[] supported = surface switch
+        {
+            AgentSurface.Terminal => [AgentLaunchMode.EmbeddedTerminal, AgentLaunchMode.ExternalTerminal],
+            AgentSurface.Desktop => [AgentLaunchMode.Desktop],
+            AgentSurface.Ide => [AgentLaunchMode.Ide],
+            _ => throw new ArgumentException("Invalid surface.")
+        };
+        var modes = config.LaunchModes ?? supported;
+        if (modes.Length == 0 || modes.Except(supported).Any()) throw new ArgumentException("Invalid launch modes.");
+        return new(config.Id, config.DisplayName ?? config.Id, surface, modes,
+            new(config.SupportsWorkspace ?? true, config.SupportsInitialPrompt ?? false,
+                config.SupportsNewConversation ?? false, config.SupportsResume ?? false));
+    }
+
+    public Task<IReadOnlyList<AgentProviderInfo>> ProbeAsync(CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<AgentProviderInfo>>(() => Descriptor.Surfaces.Select(Probe).ToArray(), cancellationToken);
+
+    private AgentProviderInfo Probe(AgentSurfaceDescriptor surface)
+    {
+        var config = _surfaces[surface.Id];
+        var path = _locator.Locate(config.Probe);
+        var availability = path == null || config.Probe?.Strategy == "protocol-only" ? AgentAvailability.Missing
+            : config.Launch?.InstallerFallback == true ? AgentAvailability.InstallerAvailable : AgentAvailability.Installed;
+        Uri? uri = null;
+        if (config.Launch?.DeepLink is { Length: > 0 }
+            && config.Probe?.Schemes?.FirstOrDefault(_locator.IsUriSchemeRegistered) is { } scheme)
+        {
+            availability = AgentAvailability.ProtocolRegistered;
+            uri = new(scheme + ":");
+        }
+        else if (config.Launch?.WebUrl is { Length: > 0 } web)
+        {
+            availability = AgentAvailability.WebLauncher;
+            uri = new(web);
+        }
+        return new(Descriptor, surface, availability, path, uri, AgentCliInstaller.Plan(config.Install));
+    }
+
+    public AgentLaunchPlan Plan(AgentLaunchRequest request, AgentProviderInfo provider)
+    {
+        if (provider.Provider != Descriptor || !provider.IsAvailable
+            || !provider.Surface.LaunchModes.Contains(request.LaunchMode))
+            throw new ArgumentException("The selected surface cannot launch this request.", nameof(provider));
+        request = request with { WorkspaceDirectory = Path.GetFullPath(request.WorkspaceDirectory) };
+        var launch = _surfaces[provider.Surface.Id].Launch ?? new();
+        if (provider.IsAvailableWithoutExecutable)
+        {
+            var uri = provider.Availability == AgentAvailability.WebLauncher ? launch.WebUrl : launch.DeepLink;
+            return new(request, provider, LauncherUri: new(WindowsAgents.Expand(uri!, request, scheme: provider.LauncherUri!.Scheme)));
+        }
+        if (launch.Strategy == "t3-code-app") return new(request, provider, Instructions: "t3 app");
+        var args = WindowsAgents.Arguments(launch, request, _piExtension, _isElevated);
+        if (launch.CordisPatchTarget is { } id && _patches.TryGetValue(id, out var relative))
+        {
+            var path = Path.GetFullPath(relative, request.WorkspaceDirectory);
+            if (CordisPatch.ContainsManagedServer(path, request.McpServer?.Name))
+                args = [.. args, "--patch", path];
+        }
+        return new(request, provider, new(provider.ExecutablePath!, args));
+    }
+}
