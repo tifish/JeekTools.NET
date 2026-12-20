@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using JeekTools.Sync;
@@ -61,6 +65,82 @@ public sealed class TlsCertificateTests
 
             using var reloaded = SelfSignedTlsCertificate.LoadOrCreate(certPath);
             Assert.Equal(expectedFp, SelfSignedTlsCertificate.GetSha256Fingerprint(reloaded));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task LoadOrCreate_CompletesRealTlsHandshakeWithPinnedClient()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "JeekTlsHandshake_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var certPath = Path.Combine(dir, "server.pfx.dpapi");
+        try
+        {
+            using var serverCert = SelfSignedTlsCertificate.LoadOrCreate(certPath);
+            var fingerprint = SelfSignedTlsCertificate.GetSha256Fingerprint(serverCert);
+
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+            // Matching pin succeeds
+            var serverTask = Task.Run(async () =>
+            {
+                using var serverTcp = await listener.AcceptTcpClientAsync();
+                await using var serverSsl = new SslStream(serverTcp.GetStream(), false);
+                await serverSsl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = serverCert,
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                });
+            });
+
+            using (var clientTcp = new TcpClient())
+            {
+                await clientTcp.ConnectAsync(IPAddress.Loopback, port);
+                await using var clientSsl = new SslStream(clientTcp.GetStream(), false,
+                    (_, cert, _, _) => TlsPinning.MatchesFingerprint(cert, fingerprint));
+                await clientSsl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = "127.0.0.1",
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                });
+            }
+            await serverTask;
+
+            // Wrong pin is rejected
+            var serverTask2 = Task.Run(async () =>
+            {
+                using var serverTcp = await listener.AcceptTcpClientAsync();
+                await using var serverSsl = new SslStream(serverTcp.GetStream(), false);
+                try
+                {
+                    await serverSsl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                    {
+                        ServerCertificate = serverCert,
+                        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    });
+                }
+                catch { /* expected client abort */ }
+            });
+
+            using (var clientTcp = new TcpClient())
+            {
+                await clientTcp.ConnectAsync(IPAddress.Loopback, port);
+                await using var clientSsl = new SslStream(clientTcp.GetStream(), false,
+                    (_, cert, _, _) => TlsPinning.MatchesFingerprint(cert, new string('a', 64)));
+                await Assert.ThrowsAsync<AuthenticationException>(() =>
+                    clientSsl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                    {
+                        TargetHost = "127.0.0.1",
+                        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    }));
+            }
+            await serverTask2;
         }
         finally
         {
