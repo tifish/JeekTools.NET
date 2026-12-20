@@ -13,7 +13,7 @@
 | `JeekTools.Windows` | `net10.0-windows` | `Core`、`Logging` | `SingleInstance`、`Admin`、`Executor`、`ShellLinkHelper`、`WindowHelper`、`UserActivityDetector`、`Disk`、`JunctionPoint`、`LockFile`、`EnvironmentHelper` |
 | `JeekTools.Mcp` | `net10.0-windows` | `Core`、`Logging` | `McpProtocol`、`McpApplicationIdentity`、`McpHost`、`McpPipeServer`、`ObjectGraph` |
 | `JeekTools.Mcp.Adapter` | `net10.0-windows` | `Mcp` | `McpStdioAdapter`、`McpAdapterInstaller`、`McpAdapterRegistry`、`McpAdapterOptions` |
-| `JeekTools.Sync` | `net10.0` | 无 | 兼容 Syncthing 的 `FileSyncEngine`、`SyncDirectoryWatcher`、`SyncUploadStore`、`SyncFileTrash`、`StIgnoreMatcher`、`MeshTrust`、`MeshChallengeStore`、`LanDiscoveryBeacon`、`SelfSignedTlsCertificate`、`TlsPinning` |
+| `JeekTools.Sync` | `net10.0` | 无 | 兼容 Syncthing 的 `FileSyncEngine`、`SyncDirectoryWatcher`、`SyncUploadStore`、`SyncFileTrash`、`StIgnoreMatcher`、`MeshTrust`、`MeshChallengeStore`、`LanDiscoveryBeacon`（`probe` + `discover`）、`LanPairingManager`、`LanNetworkGuard`、`SelfSignedTlsCertificate`、`TlsPinning` |
 | `JeekTools.Update` | `net10.0` | 无 | `AppUpdateClient`、`ManifestClient`、`PackageDownloader`、`SourceSpeedSelector`、`SelfUpdateApplier`、`UpdateVersion` |
 | `JeekTools.Update.Companion` | `net10.0` | `Update`、`QrCodeGenerator` | `CompanionDownloadResolver`、`CompanionPackageSync` |
 | `JeekTools.Agents` | `net10.0` | `YamlDotNet` | Agent 目录/运行时/会话控制器、`McpConfigManager`、`McpConfigCatalog`、`AnsiTextStripper`、`RecentOutputBuffer` |
