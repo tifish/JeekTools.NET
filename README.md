@@ -13,7 +13,7 @@ Native AOT-friendly modular .NET utility libraries shared across desktop, sync, 
 | `JeekTools.Windows` | `net10.0-windows` | `Core`, `Logging` | `SingleInstance`, `Admin`, `Executor`, `ShellLinkHelper`, `WindowHelper`, `UserActivityDetector`, `Disk`, `JunctionPoint`, `LockFile`, `EnvironmentHelper` |
 | `JeekTools.Mcp` | `net10.0-windows` | `Core`, `Logging` | `McpProtocol`, `McpApplicationIdentity`, `McpHost`, `McpPipeServer`, `ObjectGraph` |
 | `JeekTools.Mcp.Adapter` | `net10.0-windows` | `Mcp` | `McpStdioAdapter`, `McpAdapterInstaller`, `McpAdapterRegistry`, `McpAdapterOptions` |
-| `JeekTools.Sync` | `net10.0` | None | Syncthing-compatible `FileSyncEngine`, `SyncDirectoryWatcher`, `SyncUploadStore`, `SyncFileTrash`, `StIgnoreMatcher`, `MeshTrust`, `MeshChallengeStore`, `LanDiscoveryBeacon` |
+| `JeekTools.Sync` | `net10.0` | None | Syncthing-compatible `FileSyncEngine`, `SyncDirectoryWatcher`, `SyncUploadStore`, `SyncFileTrash`, `StIgnoreMatcher`, `MeshTrust`, `MeshChallengeStore`, `LanDiscoveryBeacon`, `SelfSignedTlsCertificate`, `TlsPinning` |
 | `JeekTools.Update` | `net10.0` | None | `AppUpdateClient`, `ManifestClient`, `PackageDownloader`, `SourceSpeedSelector`, `SelfUpdateApplier`, `UpdateVersion` |
 | `JeekTools.Update.Companion` | `net10.0` | `Update`, `QrCodeGenerator` | `CompanionDownloadResolver`, `CompanionPackageSync` |
 | `JeekTools.Agents` | `net10.0` | `YamlDotNet` | Agent catalog/runtime/session controller, `McpConfigManager`, `McpConfigCatalog`, `AnsiTextStripper`, `RecentOutputBuffer` |
