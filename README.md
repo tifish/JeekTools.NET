@@ -1,5 +1,7 @@
 # JeekTools.NET
 
+English | [简体中文](README.zh-CN.md)
+
 Native AOT-friendly modular .NET utility libraries shared across desktop, sync, MCP, and agent host applications.
 
 ## Modules (`src/`)
