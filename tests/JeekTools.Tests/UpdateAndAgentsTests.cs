@@ -122,6 +122,94 @@ public sealed class UpdateAndAgentsTests
     }
 
     [Fact]
+    public void McpConfigManager_TomlUpsertAndRemoveDeduplicateUnmarkedTables()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "JeekTomlDedup_" + Guid.NewGuid().ToString("N"));
+        var grokDir = Path.Combine(root, ".grok");
+        Directory.CreateDirectory(grokDir);
+        var configPath = Path.Combine(grokDir, "config.toml");
+
+        try
+        {
+            // Simulate a TOML file re-serialized by Grok CLI (comment markers stripped,
+            // single-quoted paths, sub-table present, plus a similarly prefixed sibling
+            // server and a multiline string mentioning the table header).
+            var initial = """
+                [ui]
+                note = '''
+                [mcp_servers.demo]
+                command = "not-a-real-table"
+                '''
+
+                [mcp_servers.playwright]
+                command = "npx"
+
+                [mcp_servers.demo]
+                command = 'C:\old\demo.exe'
+
+                [mcp_servers.demo.env]
+                OLD_VAR = "1"
+
+                # Model settings must survive
+                [models]
+                default = "grok-4.7"
+
+                [mcp_servers.demo-sibling]
+                command = "sibling.exe"
+                """;
+            File.WriteAllText(configPath, initial);
+
+            var env = McpConfigCatalog.GlobalConfigEnvironment.Isolated(root);
+            var manager = new McpConfigManager("TestApp");
+            var server = new McpServerDefinition("demo", new(@"C:\new\demo.exe", []), new(McpApprovalMode.Ask));
+
+            Assert.Equal(["grok"], McpConfigManager.ListGlobalTargets("demo", env));
+
+            manager.WriteGlobal(server, ["grok"], env, marker: "application");
+            var updated = File.ReadAllText(configPath);
+
+            // Exactly one real [mcp_servers.demo] table outside the multiline string.
+            Assert.Equal(2, updated.Split("[mcp_servers.demo]").Length - 1);
+            Assert.DoesNotContain(@"C:\old\demo.exe", updated, StringComparison.Ordinal);
+            Assert.DoesNotContain("[mcp_servers.demo.env]", updated, StringComparison.Ordinal);
+            Assert.DoesNotContain("OLD_VAR", updated, StringComparison.Ordinal);
+            Assert.Contains(@"command = ""C:\\new\\demo.exe""", updated, StringComparison.Ordinal);
+            Assert.Contains("# Model settings must survive", updated, StringComparison.Ordinal);
+            Assert.Contains("[models]", updated, StringComparison.Ordinal);
+            Assert.Contains("[mcp_servers.playwright]", updated, StringComparison.Ordinal);
+            Assert.Contains("[mcp_servers.demo-sibling]", updated, StringComparison.Ordinal);
+            Assert.Contains("not-a-real-table", updated, StringComparison.Ordinal);
+
+            // Strip markers again and quote the key to verify RemoveGlobal still cleans it up.
+            File.WriteAllText(
+                configPath,
+                """
+                [models]
+                default = "grok-4.7"
+
+                [mcp_servers."demo"] # trailing comment
+                command = 'C:\new\demo.exe'
+
+                [mcp_servers.demo.env]
+                EXTRA = "2"
+                """);
+
+            Assert.Equal(["grok"], McpConfigManager.ListGlobalTargets("demo", env));
+
+            manager.RemoveGlobal(server, env, marker: "application");
+            var removed = File.ReadAllText(configPath);
+            Assert.DoesNotContain("mcp_servers.\"demo\"", removed, StringComparison.Ordinal);
+            Assert.DoesNotContain("[mcp_servers.demo.env]", removed, StringComparison.Ordinal);
+            Assert.Contains("[models]", removed, StringComparison.Ordinal);
+            Assert.Empty(McpConfigManager.ListGlobalTargets("demo", env));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void WindowsAgents_AllowServerWithoutExplicitToolsGeneratesClaudeAndGrokFlags()
     {
         var server = new McpServerDefinition("demo", new("demo.exe", []), new(McpApprovalMode.AllowServer));
