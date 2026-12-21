@@ -46,14 +46,6 @@ public sealed class CompanionDownloadResolver
     private readonly int _probeBytes;
     private readonly int _minUsefulBytes;
 
-    private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
-    {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-    })
-    {
-        Timeout = Timeout.InfiniteTimeSpan,
-    };
-
     public CompanionDownloadResolver(
         IReadOnlyList<UpdateSource> sources,
         string userAgent = "JeekTools.Update/1.0",
@@ -62,7 +54,7 @@ public sealed class CompanionDownloadResolver
         int minUsefulBytes = 32 * 1024)
         : this(
             sources,
-            static () => SharedClient,
+            UpdateHttp.DefaultClientFactory,
             userAgent,
             probeTimeout,
             probeBytes,
@@ -241,9 +233,7 @@ public sealed class CompanionDownloadResolver
         var client = _createClient();
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, source.PackageUrl);
-            if (!string.IsNullOrWhiteSpace(_userAgent))
-                request.Headers.UserAgent.ParseAdd(_userAgent);
+            using var request = UpdateHttp.CreateGetRequest(source.PackageUrl, _userAgent);
 
             using var response = await client
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
@@ -292,8 +282,7 @@ public sealed class CompanionDownloadResolver
         }
         finally
         {
-            if (!ReferenceEquals(client, SharedClient))
-                client.Dispose();
+            UpdateHttp.ReleaseClient(client);
         }
 
         var elapsedSec = Math.Max(stopwatch.Elapsed.TotalSeconds, 0.001);

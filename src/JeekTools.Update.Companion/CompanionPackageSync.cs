@@ -48,14 +48,6 @@ public sealed class CompanionPackageSyncOptions
 /// </summary>
 public sealed class CompanionPackageSync
 {
-    private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
-    {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-    })
-    {
-        Timeout = Timeout.InfiniteTimeSpan,
-    };
-
     private readonly CompanionPackageSyncOptions _options;
     private readonly Func<HttpClient> _createClient;
     private readonly PackageDownloader _downloader;
@@ -70,7 +62,7 @@ public sealed class CompanionPackageSync
     private int _isSyncing;
 
     public CompanionPackageSync(CompanionPackageSyncOptions options)
-        : this(options, static () => SharedClient)
+        : this(options, UpdateHttp.DefaultClientFactory)
     {
     }
 

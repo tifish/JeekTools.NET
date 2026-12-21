@@ -27,6 +27,47 @@ public sealed class UpdateAndAgentsTests
     }
 
     [Fact]
+    public async Task CompanionPackageSync_DefaultSharedClient_SurvivesRepeatedCallsWithoutDisposal()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "JeekCompanionSync_" + Guid.NewGuid().ToString("N"));
+        var source = new UpdateSource("Local", "http://127.0.0.1:1/latest.json", "http://127.0.0.1:1/app.apk");
+        var sync = new CompanionPackageSync(new CompanionPackageSyncOptions
+        {
+            Sources = [source],
+            Directory = dir,
+            ApplicationId = "com.example.test",
+            ApkFileName = "app.apk",
+            ManifestTimeout = TimeSpan.FromMilliseconds(500),
+        });
+
+        try
+        {
+            var first = await Assert.ThrowsAsync<HttpRequestException>(() => sync.SyncLatestAsync());
+            var second = await Assert.ThrowsAsync<HttpRequestException>(() => sync.SyncLatestAsync());
+            Assert.DoesNotContain("ObjectDisposedException", first.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("ObjectDisposedException", second.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CompanionDownloadResolver_DefaultSharedClient_SurvivesRepeatedProbesWithoutDisposal()
+    {
+        var source = new UpdateSource("Local", "http://127.0.0.1:1/latest.json", "http://127.0.0.1:1/app.apk");
+        var resolver = new CompanionDownloadResolver([source], probeTimeout: TimeSpan.FromMilliseconds(500));
+
+        var first = await resolver.ResolveAsync(probe: true);
+        var second = await resolver.ResolveAsync(probe: true);
+
+        Assert.All(first.Probes, p => Assert.DoesNotContain("ObjectDisposedException", p.Error ?? "", StringComparison.Ordinal));
+        Assert.All(second.Probes, p => Assert.DoesNotContain("ObjectDisposedException", p.Error ?? "", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void SelfUpdateApplier_IsDirectoryWritable_ConcurrentSafe()
     {
         var dir = Path.Combine(Path.GetTempPath(), "JeekUpdateWrite_" + Guid.NewGuid().ToString("N"));
