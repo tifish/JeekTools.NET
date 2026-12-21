@@ -21,6 +21,10 @@ import urllib.request
 
 API_BASE = "https://api.cnb.cool"
 RETRYABLE_STATUSES = {408, 429, 500, 502, 503, 504}
+UPLOAD_CHUNK_SIZE = 256 * 1024
+DEFAULT_SOCKET_TIMEOUT = 60
+DEFAULT_UPLOAD_ATTEMPT_TIMEOUT = 180
+DEFAULT_MAX_TOTAL_SECONDS = 420
 
 
 class CnbApiError(RuntimeError):
@@ -30,8 +34,30 @@ class CnbApiError(RuntimeError):
         self.body = body
 
 
-def _retry_sleep(attempt: int) -> None:
-    time.sleep(min(2 ** attempt, 10))
+def _remaining_seconds(deadline: float | None) -> float | None:
+    if deadline is None:
+        return None
+    return deadline - time.monotonic()
+
+
+def _effective_timeout(requested: float, deadline: float | None, *, label: str) -> float:
+    remaining = _remaining_seconds(deadline)
+    if remaining is None:
+        return requested
+    if remaining <= 0:
+        raise TimeoutError(f"Exceeded total CNB sync time limit before {label}")
+    return max(1.0, min(requested, remaining))
+
+
+def _retry_sleep(attempt: int, deadline: float | None = None) -> bool:
+    delay = min(2 ** attempt, 10)
+    remaining = _remaining_seconds(deadline)
+    if remaining is not None:
+        if remaining <= 2:
+            return False
+        delay = min(delay, max(0.5, remaining - 1))
+    time.sleep(delay)
+    return True
 
 
 def _api_request(
@@ -40,9 +66,10 @@ def _api_request(
     token: str,
     payload: dict | None = None,
     *,
-    timeout: int = 60,
+    timeout: int = DEFAULT_SOCKET_TIMEOUT,
     max_attempts: int = 3,
     allow_404: bool = False,
+    deadline: float | None = None,
 ) -> tuple[int, dict | list | str | None]:
     headers = {
         "Authorization": f"Bearer {token}",
@@ -56,9 +83,10 @@ def _api_request(
 
     last_err: Exception | None = None
     for attempt in range(max_attempts):
+        req_timeout = _effective_timeout(timeout, deadline, label=f"{method} {url}")
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace").strip()
                 if not raw:
                     return resp.status, None
@@ -75,9 +103,10 @@ def _api_request(
                     f"[retry {attempt + 1}/{max_attempts - 1}] {method} {url} -> HTTP {e.code}",
                     file=sys.stderr,
                 )
-                _retry_sleep(attempt)
                 last_err = CnbApiError(e.code, str(e.reason), body)
-                continue
+                if _retry_sleep(attempt, deadline):
+                    continue
+                raise last_err from e
             raise CnbApiError(e.code, str(e.reason), body) from e
         except (urllib.error.URLError, TimeoutError, http.client.HTTPException, OSError) as e:
             if attempt + 1 < max_attempts:
@@ -85,16 +114,25 @@ def _api_request(
                     f"[retry {attempt + 1}/{max_attempts - 1}] {method} {url} -> {e}",
                     file=sys.stderr,
                 )
-                _retry_sleep(attempt)
                 last_err = e
-                continue
+                if _retry_sleep(attempt, deadline):
+                    continue
+                raise RuntimeError(f"Request timed out: {method} {url}: {e}") from e
             raise RuntimeError(f"Request failed: {method} {url}: {e}") from e
 
     assert last_err is not None
     raise last_err
 
 
-def _put_file_streaming(upload_url: str, file_path: Path, *, timeout: int = 300, max_attempts: int = 3) -> None:
+def _put_file_streaming(
+    upload_url: str,
+    file_path: Path,
+    *,
+    socket_timeout: int = DEFAULT_SOCKET_TIMEOUT,
+    attempt_timeout: int = DEFAULT_UPLOAD_ATTEMPT_TIMEOUT,
+    max_attempts: int = 3,
+    deadline: float | None = None,
+) -> None:
     parsed = urllib.parse.urlsplit(upload_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("Invalid presigned upload_url returned by CNB")
@@ -105,8 +143,11 @@ def _put_file_streaming(upload_url: str, file_path: Path, *, timeout: int = 300,
 
     last_err: Exception | None = None
     for attempt in range(max_attempts):
+        attempt_deadline = time.monotonic() + attempt_timeout
+        effective_deadline = min(attempt_deadline, deadline) if deadline is not None else attempt_deadline
+        conn_timeout = _effective_timeout(socket_timeout, effective_deadline, label=f"PUT {file_path.name}")
         conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
-        conn = conn_cls(parsed.netloc, timeout=timeout)
+        conn = conn_cls(parsed.netloc, timeout=conn_timeout)
         try:
             conn.putrequest("PUT", path_and_query)
             conn.putheader("Content-Length", str(file_size))
@@ -114,10 +155,20 @@ def _put_file_streaming(upload_url: str, file_path: Path, *, timeout: int = 300,
             conn.endheaders()
             with file_path.open("rb") as f:
                 while True:
-                    chunk = f.read(1024 * 1024)
+                    chunk_timeout = _effective_timeout(
+                        socket_timeout, effective_deadline, label=f"uploading {file_path.name}"
+                    )
+                    if conn.sock is not None:
+                        conn.sock.settimeout(chunk_timeout)
+                    chunk = f.read(UPLOAD_CHUNK_SIZE)
                     if not chunk:
                         break
                     conn.send(chunk)
+            resp_timeout = _effective_timeout(
+                socket_timeout, effective_deadline, label=f"response for {file_path.name}"
+            )
+            if conn.sock is not None:
+                conn.sock.settimeout(resp_timeout)
             resp = conn.getresponse()
             body = resp.read().decode("utf-8", errors="replace").strip()
             if 200 <= resp.status < 300:
@@ -127,19 +178,20 @@ def _put_file_streaming(upload_url: str, file_path: Path, *, timeout: int = 300,
                     f"[retry {attempt + 1}/{max_attempts - 1}] PUT {safe_target} -> HTTP {resp.status}",
                     file=sys.stderr,
                 )
-                _retry_sleep(attempt)
                 last_err = CnbApiError(resp.status, resp.reason, body)
-                continue
+                if _retry_sleep(attempt, deadline):
+                    continue
+                raise last_err
             raise CnbApiError(resp.status, f"PUT {safe_target} failed: {resp.reason}", body)
         except (http.client.HTTPException, TimeoutError, OSError) as e:
-            if attempt + 1 < max_attempts:
+            if attempt + 1 < max_attempts and (_remaining_seconds(deadline) is None or _remaining_seconds(deadline) > 2):
                 print(
                     f"[retry {attempt + 1}/{max_attempts - 1}] PUT {safe_target} -> {e}",
                     file=sys.stderr,
                 )
-                _retry_sleep(attempt)
                 last_err = e
-                continue
+                if _retry_sleep(attempt, deadline):
+                    continue
             raise RuntimeError(f"Upload failed for {file_path.name} -> {safe_target}: {e}") from e
         finally:
             conn.close()
@@ -174,10 +226,11 @@ def ensure_release(
     make_latest: str,
     prerelease: bool,
     skip_metadata_if_exists: bool = False,
+    deadline: float | None = None,
 ) -> str:
     tag_quoted = urllib.parse.quote(tag, safe="")
     get_url = f"{API_BASE}/{repo}/-/releases/tags/{tag_quoted}"
-    status, existing = _api_request("GET", get_url, token, allow_404=True)
+    status, existing = _api_request("GET", get_url, token, allow_404=True, deadline=deadline)
 
     if status == 200 and isinstance(existing, dict) and existing.get("id"):
         release_id = str(existing["id"])
@@ -197,6 +250,7 @@ def ensure_release(
                 "prerelease": prerelease,
                 "make_latest": make_latest,
             },
+            deadline=deadline,
         )
         return release_id
 
@@ -216,10 +270,11 @@ def ensure_release(
                 "prerelease": prerelease,
                 "make_latest": make_latest,
             },
+            deadline=deadline,
         )
     except CnbApiError as e:
         if e.status in (400, 409, 422):
-            status2, existing2 = _api_request("GET", get_url, token, allow_404=True)
+            status2, existing2 = _api_request("GET", get_url, token, allow_404=True, deadline=deadline)
             if status2 == 200 and isinstance(existing2, dict) and existing2.get("id"):
                 release_id = str(existing2["id"])
                 print(f"CNB release '{tag}' created concurrently (id={release_id}); reusing it.")
@@ -233,10 +288,20 @@ def ensure_release(
     return release_id
 
 
-def upload_asset(*, repo: str, token: str, release_id: str, file_path: Path, ttl: int = 0) -> None:
+def upload_asset(
+    *,
+    repo: str,
+    token: str,
+    release_id: str,
+    file_path: Path,
+    ttl: int = 0,
+    upload_timeout: int = DEFAULT_UPLOAD_ATTEMPT_TIMEOUT,
+    deadline: float | None = None,
+) -> None:
     if not file_path.is_file():
         raise FileNotFoundError(f"Release asset not found: {file_path}")
 
+    started = time.monotonic()
     size = file_path.stat().st_size
     asset_name = file_path.name
     print(f"Uploading asset '{asset_name}' ({size:,} bytes)...")
@@ -252,15 +317,22 @@ def upload_asset(*, repo: str, token: str, release_id: str, file_path: Path, ttl
             "overwrite": True,
             "ttl": ttl,
         },
+        deadline=deadline,
     )
     if not isinstance(upload_info, dict) or not upload_info.get("upload_url") or not upload_info.get("verify_url"):
         raise RuntimeError(f"Unexpected asset-upload-url response: {upload_info!r}")
 
-    _put_file_streaming(str(upload_info["upload_url"]), file_path)
+    _put_file_streaming(
+        str(upload_info["upload_url"]),
+        file_path,
+        attempt_timeout=upload_timeout,
+        deadline=deadline,
+    )
 
     verify_url = _resolve_verify_url(str(upload_info["verify_url"]), ttl=ttl)
-    _api_request("POST", verify_url, token)
-    print(f"Confirmed asset '{asset_name}'.")
+    _api_request("POST", verify_url, token, deadline=deadline)
+    elapsed = time.monotonic() - started
+    print(f"Confirmed asset '{asset_name}' in {elapsed:.1f}s.")
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -297,10 +369,27 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Keep existing release title/body when the fixed release already exists",
     )
+    parser.add_argument(
+        "--upload-timeout",
+        type=int,
+        default=DEFAULT_UPLOAD_ATTEMPT_TIMEOUT,
+        help="Per-attempt wall-clock timeout in seconds for each asset upload (default: 180)",
+    )
+    parser.add_argument(
+        "--max-total-seconds",
+        type=int,
+        default=DEFAULT_MAX_TOTAL_SECONDS,
+        help="Overall wall-clock time budget in seconds for the whole sync (0 = unlimited, default: 420)",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(line_buffering=True)
+
     args = parse_args(argv if argv is not None else sys.argv[1:])
 
     token = os.environ.get("CNB_TOKEN", "").strip()
@@ -328,6 +417,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: asset file does not exist: {file_path}", file=sys.stderr)
             return 1
 
+    deadline = time.monotonic() + args.max_total_seconds if args.max_total_seconds > 0 else None
+
     release_id = ensure_release(
         repo=repo,
         token=token,
@@ -338,10 +429,19 @@ def main(argv: list[str] | None = None) -> int:
         make_latest=args.make_latest,
         prerelease=args.prerelease,
         skip_metadata_if_exists=args.skip_metadata_if_exists,
+        deadline=deadline,
     )
 
     for file_path in args.files:
-        upload_asset(repo=repo, token=token, release_id=release_id, file_path=file_path, ttl=args.ttl)
+        upload_asset(
+            repo=repo,
+            token=token,
+            release_id=release_id,
+            file_path=file_path,
+            ttl=args.ttl,
+            upload_timeout=args.upload_timeout,
+            deadline=deadline,
+        )
 
     print(f"Done: https://cnb.cool/{repo}/-/releases/tag/{urllib.parse.quote(args.tag, safe='')}")
     return 0
