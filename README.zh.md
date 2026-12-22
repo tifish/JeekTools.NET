@@ -31,3 +31,7 @@
 ```bash
 dotnet test JeekTools.NET.sln
 ```
+
+## 许可证
+
+[MIT](LICENSE)

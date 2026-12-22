@@ -31,3 +31,7 @@ Native AOT-friendly modular .NET utility libraries shared across desktop, sync, 
 ```bash
 dotnet test JeekTools.NET.sln
 ```
+
+## License
+
+[MIT](LICENSE)
