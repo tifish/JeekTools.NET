@@ -73,6 +73,7 @@ public sealed class PackageDownloader
         UpdateSource? winner = null;
         UpdateSource? fastestSlowSource = null;
         double fastestSlowSpeed = 0;
+        var hasVerificationMismatch = false;
         var errors = new List<string>();
 
         for (var i = 0; i <= ordered.Count; i++)
@@ -115,6 +116,8 @@ public sealed class PackageDownloader
             }
             catch (Exception ex)
             {
+                if (ex is PackageVerificationException)
+                    hasVerificationMismatch = true;
                 if (ex is SlowDownloadException slow && slow.BytesPerSecond > fastestSlowSpeed)
                 {
                     fastestSlowSource = source;
@@ -128,7 +131,9 @@ public sealed class PackageDownloader
         if (winner is null)
         {
             TryDeleteFile(destinationPath);
-            throw new IOException("Update download failed from all sources (" + string.Join("; ", errors) + ").");
+            throw new PackageDownloadFailedException(
+                "Update download failed from all sources (" + string.Join("; ", errors) + ").",
+                hasVerificationMismatch);
         }
 
         _selector.RememberPreferred(winner.Name);
@@ -158,7 +163,17 @@ public sealed class PackageDownloader
             if (!response.IsSuccessStatusCode)
                 throw new HttpRequestException($"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
 
-            var totalBytes = response.Content.Headers.ContentLength ?? (expectedSize > 0 ? expectedSize : null);
+            var contentLength = response.Content.Headers.ContentLength;
+            if (expectedSize > 0
+                && contentLength is > 0
+                && response.Content.Headers.ContentEncoding.Count == 0
+                && contentLength.Value != expectedSize)
+            {
+                throw new PackageVerificationException(
+                    $"Package size mismatch: expected {expectedSize}, got {contentLength.Value}.");
+            }
+
+            var totalBytes = contentLength ?? (expectedSize > 0 ? expectedSize : null);
             await using var input = await response.Content.ReadAsStreamAsync(headerCts.Token).ConfigureAwait(false);
             await using var output = File.Open(destination, FileMode.Create, FileAccess.Write, FileShare.None);
 
@@ -240,14 +255,14 @@ public sealed class PackageDownloader
     {
         var actualSize = new FileInfo(zipPath).Length;
         if (manifest.Size > 0 && actualSize != manifest.Size)
-            throw new InvalidDataException($"Package size mismatch: expected {manifest.Size}, got {actualSize}.");
+            throw new PackageVerificationException($"Package size mismatch: expected {manifest.Size}, got {actualSize}.");
 
         if (!string.IsNullOrWhiteSpace(manifest.Sha256))
         {
             await using var stream = File.OpenRead(zipPath);
             var actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false));
             if (!actual.Equals(manifest.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Package SHA-256 verification failed.");
+                throw new PackageVerificationException("Package SHA-256 verification failed.");
         }
     }
 
@@ -260,4 +275,13 @@ public sealed class PackageDownloader
     {
         public double BytesPerSecond { get; } = bytesPerSecond;
     }
+}
+
+/// <summary>Thrown when a downloaded (or announced via Content-Length) package fails size or SHA-256 verification.</summary>
+public sealed class PackageVerificationException(string message) : IOException(message);
+
+/// <summary>Thrown when downloading a verified package fails across all configured update sources.</summary>
+public sealed class PackageDownloadFailedException(string message, bool hasVerificationMismatch) : IOException(message)
+{
+    public bool HasVerificationMismatch { get; } = hasVerificationMismatch;
 }

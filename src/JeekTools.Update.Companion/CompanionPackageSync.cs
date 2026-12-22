@@ -292,12 +292,52 @@ public sealed class CompanionPackageSync
             var partApkPath = targetApkPath + ".part";
             var forwardProgress = new Progress<UpdateDownloadProgress>(ReportProgress);
 
-            var winner = await _downloader.DownloadVerifiedFileAsync(
-                manifest,
-                _options.Sources,
-                partApkPath,
-                forwardProgress,
-                cancellationToken).ConfigureAwait(false);
+            UpdateSource winner;
+            try
+            {
+                winner = await _downloader.DownloadVerifiedFileAsync(
+                    manifest,
+                    _options.Sources,
+                    partApkPath,
+                    forwardProgress,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (PackageDownloadFailedException ex) when (ex.HasVerificationMismatch)
+            {
+                var (freshManifest, freshSource) = await ManifestClient.FetchLatestAsync(
+                    _options.Sources,
+                    _createClient,
+                    _options.UserAgent,
+                    _options.ManifestTimeout,
+                    _options.NewerManifestGraceWindow,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (freshManifest.Version < manifest.Version
+                    || (freshManifest.Version == manifest.Version
+                        && freshManifest.Size == manifest.Size
+                        && string.Equals(freshManifest.Sha256, manifest.Sha256, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(freshManifest.FileName, manifest.FileName, StringComparison.Ordinal)))
+                {
+                    throw;
+                }
+
+                if (existing is not null && existing.VersionCode >= freshManifest.Version)
+                {
+                    _options.LogInfo?.Invoke(
+                        $"Companion APK is up to date (local v{existing.VersionCode} >= refreshed remote v{freshManifest.Version} from {freshSource.Name}).");
+                    return new CompanionSyncResult(existing, Downloaded: false, SourceName: null);
+                }
+
+                _options.LogInfo?.Invoke(
+                    $"Retrying companion APK download with refreshed manifest: {manifest.DisplayVersion} -> {freshManifest.DisplayVersion} (size {freshManifest.Size}).");
+                manifest = freshManifest;
+                winner = await _downloader.DownloadVerifiedFileAsync(
+                    manifest,
+                    _options.Sources,
+                    partApkPath,
+                    forwardProgress,
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             string sha256;
             if (!string.IsNullOrWhiteSpace(manifest.Sha256))
