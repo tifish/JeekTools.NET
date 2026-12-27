@@ -22,11 +22,29 @@ public sealed record AgentProbeConfig(string[]? Executables = null, string[]? Pa
     bool? ResolveLinks = null, bool? PreserveShims = null, string[]? RequiredFiles = null,
     string? Command = null);
 
+public enum AgentApiProtocol
+{
+    OpenAiCompatible,
+    Anthropic
+}
+
+public sealed record AgentApiConfig(
+    AgentApiProtocol Protocol = AgentApiProtocol.OpenAiCompatible,
+    string? BaseUrl = null,
+    string? ApiKey = null,
+    string? ApiKeyEnv = null,
+    string? Model = null,
+    string[]? Models = null,
+    string? SystemPrompt = null,
+    int? MaxTokens = null,
+    Dictionary<string, string>? Headers = null);
+
 public sealed record AgentLaunchConfig(string[]? Arguments = null, string? DeepLink = null,
     string? WebUrl = null, string? Strategy = null, bool? InstallerFallback = null,
     string[]? AllowServer = null, string[]? AllowSelectedTools = null, string[]? Ask = null,
     string[]? ClientDefault = null, string? ToolTemplate = null, string? CordisPatchTarget = null,
-    Dictionary<string, string>? Environment = null, string[]? ExtraArguments = null);
+    Dictionary<string, string>? Environment = null, string[]? ExtraArguments = null,
+    AgentApiConfig? Api = null);
 
 public sealed record AgentInstallConfig(AgentInstallKind? Kind = null, string? DisplayText = null,
     string? Command = null, string[]? Arguments = null, string? DownloadUrl = null);

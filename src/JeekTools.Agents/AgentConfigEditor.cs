@@ -17,6 +17,18 @@ public sealed class EditableEnvironmentEntry
     public string Value { get; set; } = "";
 }
 
+public sealed class EditableApiModel
+{
+    public AgentApiProtocol Protocol { get; set; } = AgentApiProtocol.OpenAiCompatible;
+    public string BaseUrl { get; set; } = "";
+    public string ApiKey { get; set; } = "";
+    public string ApiKeyEnv { get; set; } = "";
+    public string Model { get; set; } = "";
+    public List<string> Models { get; set; } = [];
+    public string SystemPrompt { get; set; } = "";
+    public string MaxTokens { get; set; } = "";
+}
+
 public sealed class EditableSurfaceModel
 {
     public string Id { get; set; } = "";
@@ -28,6 +40,7 @@ public sealed class EditableSurfaceModel
     public List<string> Arguments { get; set; } = [];
     public List<string> ExtraArguments { get; set; } = [];
     public List<EditableEnvironmentEntry> Environment { get; set; } = [];
+    public EditableApiModel? Api { get; set; }
     public AgentSurfaceConfig? BaselineSurface { get; init; }
     public AgentSurfaceConfig? ExistingOverlay { get; init; }
 
@@ -35,7 +48,7 @@ public sealed class EditableSurfaceModel
     /// True when the user edits the full <see cref="Arguments"/> list (ACP surfaces and custom CLI);
     /// false for built-in CLI/Desktop/IDE surfaces where <see cref="ExtraArguments"/> are appended.
     /// </summary>
-    public bool EditsFullArguments => Surface == AgentSurface.Acp || !IsBaseline;
+    public bool EditsFullArguments => Surface == AgentSurface.Acp || (Surface != AgentSurface.Api && !IsBaseline);
 }
 
 public sealed class EditableProviderModel
@@ -52,7 +65,9 @@ public sealed class EditableProviderModel
     public AgentProviderConfig? ExistingOverlay { get; init; }
 
     public bool IsPureAcp => Surfaces.Count == 1 && Surfaces[0].Surface == AgentSurface.Acp;
+    public bool IsPureApi => Surfaces.Count == 1 && Surfaces[0].Surface == AgentSurface.Api;
     public bool HasAcpSurface => Surfaces.Any(s => s.Surface == AgentSurface.Acp);
+    public bool HasApiSurface => Surfaces.Any(s => s.Surface == AgentSurface.Api);
     public bool HasTerminalSurface => Surfaces.Any(s => s.Surface == AgentSurface.Terminal);
 }
 
@@ -63,7 +78,11 @@ public enum AgentConfigValidationErrorKind
     DuplicateProviderId,
     EmptyDisplayName,
     MissingCustomCommand,
-    EmptyEnvironmentKey
+    EmptyEnvironmentKey,
+    MissingApiModel,
+    InvalidApiBaseUrl,
+    MissingApiCredentials,
+    InvalidApiMaxTokens
 }
 
 public sealed record AgentConfigValidationError(
@@ -154,6 +173,7 @@ public sealed partial class AgentConfigEditorState
                 Arguments = [.. effSurface.Launch?.Arguments ?? []],
                 ExtraArguments = [.. effSurface.Launch?.ExtraArguments ?? []],
                 Environment = ToEnvList(effSurface.Launch?.Environment),
+                Api = surfaceKind == AgentSurface.Api ? ToEditableApi(effSurface.Launch?.Api) : null,
                 BaselineSurface = baseSurface,
                 ExistingOverlay = overSurface
             });
@@ -188,6 +208,34 @@ public sealed partial class AgentConfigEditorState
             BaselineProvider = baseProvider,
             ExistingOverlay = overProvider
         };
+    }
+
+    public EditableProviderModel AddCustomApi(string displayName = "Custom API", AgentApiProtocol protocol = AgentApiProtocol.OpenAiCompatible)
+    {
+        var id = GenerateUniqueId("custom-api");
+        var model = new EditableProviderModel
+        {
+            Id = id,
+            DisplayName = displayName,
+            Source = AgentProviderSource.Custom,
+            IsNew = true,
+            Enabled = true,
+            HideWhenUnavailable = false,
+            Surfaces =
+            [
+                new EditableSurfaceModel
+                {
+                    Id = "api",
+                    Surface = AgentSurface.Api,
+                    DisplayName = "API",
+                    IsBaseline = false,
+                    Enabled = true,
+                    Api = new EditableApiModel { Protocol = protocol }
+                }
+            ]
+        };
+        Providers.Add(model);
+        return model;
     }
 
     public EditableProviderModel AddCustomAcp(string displayName = "Custom ACP")
@@ -267,6 +315,24 @@ public sealed partial class AgentConfigEditorState
         return surface;
     }
 
+    public EditableSurfaceModel? AddApiSurface(EditableProviderModel provider, AgentApiProtocol protocol = AgentApiProtocol.OpenAiCompatible)
+    {
+        if (provider.HasApiSurface)
+            return provider.Surfaces.First(s => s.Surface == AgentSurface.Api);
+
+        var surface = new EditableSurfaceModel
+        {
+            Id = "api",
+            Surface = AgentSurface.Api,
+            DisplayName = "API",
+            IsBaseline = false,
+            Enabled = true,
+            Api = new EditableApiModel { Protocol = protocol }
+        };
+        provider.Surfaces.Add(surface);
+        return surface;
+    }
+
     public bool RemoveSurface(EditableProviderModel provider, EditableSurfaceModel surface)
     {
         if (surface.IsBaseline || provider.Surfaces.Count <= 1)
@@ -325,8 +391,15 @@ public sealed partial class AgentConfigEditorState
                 if (surface.Environment.Any(e => string.IsNullOrWhiteSpace(e.Key) && !string.IsNullOrWhiteSpace(e.Value)))
                     errors.Add(new(AgentConfigValidationErrorKind.EmptyEnvironmentKey, id, surface.DisplayName));
 
-                if (!surface.IsBaseline && provider.Enabled && surface.Enabled && string.IsNullOrWhiteSpace(surface.Command))
+                if (surface.Surface == AgentSurface.Api)
+                {
+                    if (provider.Enabled && surface.Enabled)
+                        ValidateApiSurface(id, surface, errors);
+                }
+                else if (!surface.IsBaseline && provider.Enabled && surface.Enabled && string.IsNullOrWhiteSpace(surface.Command))
+                {
                     errors.Add(new(AgentConfigValidationErrorKind.MissingCustomCommand, id, surface.DisplayName));
+                }
             }
         }
 
@@ -372,6 +445,29 @@ public sealed partial class AgentConfigEditorState
 
         foreach (var surface in provider.Surfaces)
         {
+            if (surface.Surface == AgentSurface.Api)
+            {
+                var apiConfig = BuildApiConfig(surface.Api, surface.ExistingOverlay?.Launch?.Api);
+                var apiLaunch = (surface.ExistingOverlay?.Launch ?? new AgentLaunchConfig()) with
+                {
+                    Api = apiConfig,
+                    Environment = ToEnvDict(surface.Environment)
+                };
+                surfaces.Add(new AgentSurfaceConfig(
+                    Id: surface.Id,
+                    Surface: AgentSurface.Api,
+                    DisplayName: string.IsNullOrWhiteSpace(surface.DisplayName) ? "API" : surface.DisplayName.Trim(),
+                    LaunchModes: [AgentLaunchMode.Api],
+                    Probe: null,
+                    Launch: apiLaunch,
+                    Install: null,
+                    Enabled: surface.Enabled ? null : false,
+                    SupportsWorkspace: true,
+                    SupportsInitialPrompt: true,
+                    SupportsNewConversation: true));
+                continue;
+            }
+
             var command = surface.Command.Trim();
             var args = CleanArgs(surface.Arguments);
             var surfaceEnv = ToEnvDict(surface.Environment);
@@ -438,6 +534,29 @@ public sealed partial class AgentConfigEditorState
         {
             if (!surface.IsBaseline)
             {
+                if (surface.Surface == AgentSurface.Api)
+                {
+                    var apiConfig = BuildApiConfig(surface.Api, surface.ExistingOverlay?.Launch?.Api);
+                    var apiLaunch = (surface.ExistingOverlay?.Launch ?? new AgentLaunchConfig()) with
+                    {
+                        Api = apiConfig,
+                        Environment = ToEnvDict(surface.Environment)
+                    };
+                    surfaceOverrides.Add(new AgentSurfaceConfig(
+                        Id: surface.Id,
+                        Surface: AgentSurface.Api,
+                        DisplayName: string.IsNullOrWhiteSpace(surface.DisplayName) ? "API" : surface.DisplayName.Trim(),
+                        LaunchModes: [AgentLaunchMode.Api],
+                        Probe: null,
+                        Launch: apiLaunch,
+                        Install: null,
+                        Enabled: surface.Enabled ? null : false,
+                        SupportsWorkspace: true,
+                        SupportsInitialPrompt: true,
+                        SupportsNewConversation: true));
+                    continue;
+                }
+
                 var command = surface.Command.Trim();
                 var args = CleanArgs(surface.Arguments);
                 var surfaceEnv = ToEnvDict(surface.Environment);
@@ -617,6 +736,7 @@ public sealed partial class AgentConfigEditorState
     private static string DefaultSurfaceDisplayName(AgentSurface surface) => surface switch
     {
         AgentSurface.Acp => "ACP",
+        AgentSurface.Api => "API",
         AgentSurface.Terminal => "CLI",
         AgentSurface.Desktop => "Desktop",
         AgentSurface.Ide => "IDE",
@@ -626,11 +746,74 @@ public sealed partial class AgentConfigEditorState
     private static AgentLaunchMode[] DefaultLaunchModes(AgentSurface surface) => surface switch
     {
         AgentSurface.Acp => [AgentLaunchMode.Acp],
+        AgentSurface.Api => [AgentLaunchMode.Api],
         AgentSurface.Terminal => [AgentLaunchMode.EmbeddedTerminal, AgentLaunchMode.ExternalTerminal],
         AgentSurface.Desktop => [AgentLaunchMode.Desktop],
         AgentSurface.Ide => [AgentLaunchMode.Ide],
         _ => [AgentLaunchMode.EmbeddedTerminal]
     };
+
+    private static EditableApiModel ToEditableApi(AgentApiConfig? config) => new()
+    {
+        Protocol = config?.Protocol ?? AgentApiProtocol.OpenAiCompatible,
+        BaseUrl = config?.BaseUrl ?? "",
+        ApiKey = config?.ApiKey ?? "",
+        ApiKeyEnv = config?.ApiKeyEnv ?? "",
+        Model = config?.Model ?? "",
+        Models = [.. config?.Models ?? []],
+        SystemPrompt = config?.SystemPrompt ?? "",
+        MaxTokens = config?.MaxTokens is > 0 ? config.MaxTokens.Value.ToString() : ""
+    };
+
+    private static AgentApiConfig BuildApiConfig(EditableApiModel? api, AgentApiConfig? existing)
+    {
+        api ??= new EditableApiModel();
+        var models = CleanArgs(api.Models);
+        int? maxTokens = int.TryParse(api.MaxTokens.Trim(), out var parsed) && parsed > 0 ? parsed : null;
+        return new AgentApiConfig(
+            Protocol: api.Protocol,
+            BaseUrl: NullIfBlank(api.BaseUrl),
+            ApiKey: NullIfBlank(api.ApiKey),
+            ApiKeyEnv: NullIfBlank(api.ApiKeyEnv),
+            Model: NullIfBlank(api.Model),
+            Models: models.Length > 0 ? models : null,
+            SystemPrompt: NullIfBlank(api.SystemPrompt),
+            MaxTokens: maxTokens,
+            Headers: existing?.Headers);
+    }
+
+    private static void ValidateApiSurface(string providerId, EditableSurfaceModel surface, List<AgentConfigValidationError> errors)
+    {
+        var api = surface.Api ?? new EditableApiModel();
+        var hasModel = !string.IsNullOrWhiteSpace(api.Model) || api.Models.Any(m => !string.IsNullOrWhiteSpace(m));
+        if (!hasModel)
+            errors.Add(new(AgentConfigValidationErrorKind.MissingApiModel, providerId, surface.DisplayName));
+
+        var baseUrl = api.BaseUrl.Trim();
+        var isLoopback = false;
+        if (baseUrl.Length > 0)
+        {
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                errors.Add(new(AgentConfigValidationErrorKind.InvalidApiBaseUrl, providerId, baseUrl));
+            }
+            else
+            {
+                isLoopback = uri.IsLoopback;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(api.ApiKey) && string.IsNullOrWhiteSpace(api.ApiKeyEnv) && !isLoopback)
+            errors.Add(new(AgentConfigValidationErrorKind.MissingApiCredentials, providerId, surface.DisplayName));
+
+        var maxTokensText = api.MaxTokens.Trim();
+        if (maxTokensText.Length > 0 && (!int.TryParse(maxTokensText, out var n) || n <= 0))
+            errors.Add(new(AgentConfigValidationErrorKind.InvalidApiMaxTokens, providerId, maxTokensText));
+    }
+
+    private static string? NullIfBlank(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string ExtractCommandForEditor(
         AgentSurfaceConfig effective,
@@ -754,7 +937,8 @@ public sealed partial class AgentConfigEditorState
         || launch.ClientDefault != null
         || launch.ToolTemplate != null
         || launch.CordisPatchTarget != null
-        || (launch.Environment != null && launch.Environment.Count > 0);
+        || (launch.Environment != null && launch.Environment.Count > 0)
+        || launch.Api != null;
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*$")]
     private static partial Regex ValidIdRegex();

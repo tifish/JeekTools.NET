@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using JeekTools.Agents.Acp;
+using JeekTools.Agents.Api;
 using JeekTools.Agents.Windows.Terminal;
 
 namespace JeekTools.Agents.Windows;
@@ -42,6 +43,10 @@ public sealed class WindowsAgentLauncher(AgentCliLocator locator,
             }
             using var shell = Process.Start(new ProcessStartInfo(plan.LauncherUri.AbsoluteUri) { UseShellExecute = true });
             return new(AgentLaunchStatus.ExternalOpened);
+        }
+        if (request.LaunchMode == AgentLaunchMode.Api && plan.ApiConfig is { } apiConfig)
+        {
+            return await LaunchApiAsync(plan, apiConfig, directory, cancellationToken).ConfigureAwait(false);
         }
         if (plan.Command is not { } command) return new(AgentLaunchStatus.Unsupported);
         if (request.LaunchMode == AgentLaunchMode.EmbeddedTerminal)
@@ -175,6 +180,39 @@ public sealed class WindowsAgentLauncher(AgentCliLocator locator,
             await session.DisposeAsync().ConfigureAwait(false);
             var detail = string.IsNullOrEmpty(stderr) ? ex.Message : $"{ex.Message} ({stderr})";
             return new(AgentLaunchStatus.Failed, Message: detail);
+        }
+    }
+
+    private static async Task<AgentLaunchResult> LaunchApiAsync(
+        AgentLaunchPlan plan,
+        AgentApiConfig apiConfig,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var mcpServers = plan.Request.McpServer is { } mcp
+            ? (IReadOnlyList<AcpMcpServer>)[new AcpMcpServer(mcp.Name, mcp.Command.Command, mcp.Command.Arguments, mcp.Command.Environment)]
+            : [];
+        var options = new AcpSessionOptions(
+            WorkingDirectory: directory,
+            DisplayName: plan.Provider.Provider.DisplayName,
+            McpServers: mcpServers,
+            AutoApprovePermission: AcpPermissionPolicies.FromMcpServer(plan.Request.McpServer));
+
+        var session = new ApiAgentSession(apiConfig, options);
+        try
+        {
+            await session.StartAsync(cancellationToken).ConfigureAwait(false);
+            return new(AgentLaunchStatus.AcpCreated, AcpSession: session);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+            return new(AgentLaunchStatus.Failed, Message: ex.Message);
         }
     }
 }

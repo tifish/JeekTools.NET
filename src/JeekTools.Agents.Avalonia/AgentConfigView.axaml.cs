@@ -129,6 +129,10 @@ public partial class AgentConfigView : UserControl
             AgentConfigValidationErrorKind.EmptyDisplayName => string.Format(_strings.ValidationEmptyName, first.ProviderId),
             AgentConfigValidationErrorKind.MissingCustomCommand => string.Format(_strings.ValidationMissingCommand, first.ProviderId, first.Detail ?? ""),
             AgentConfigValidationErrorKind.EmptyEnvironmentKey => string.Format(_strings.ValidationEmptyEnvKey, first.ProviderId),
+            AgentConfigValidationErrorKind.MissingApiModel => string.Format(_strings.ValidationMissingApiModel, first.ProviderId, first.Detail ?? ""),
+            AgentConfigValidationErrorKind.InvalidApiBaseUrl => string.Format(_strings.ValidationInvalidApiBaseUrl, first.ProviderId, first.Detail ?? ""),
+            AgentConfigValidationErrorKind.MissingApiCredentials => string.Format(_strings.ValidationMissingApiCredentials, first.ProviderId, first.Detail ?? ""),
+            AgentConfigValidationErrorKind.InvalidApiMaxTokens => string.Format(_strings.ValidationInvalidApiMaxTokens, first.ProviderId),
             _ => first.Kind.ToString()
         };
     }
@@ -169,8 +173,20 @@ public partial class AgentConfigView : UserControl
         OpenFolderButton.Content = _strings.OpenFolder;
         DiscoverT3CheckBox.Content = _strings.DiscoverT3Acp;
         ToolTip.SetTip(DiscoverT3CheckBox, _strings.DiscoverT3AcpToolTip);
+        AddApiButton.Content = _strings.AddApi;
         AddAcpButton.Content = _strings.AddAcp;
         AddCliButton.Content = _strings.AddCli;
+    }
+
+    private void OnAddApiClick(object? sender, RoutedEventArgs e)
+    {
+        if (_state == null)
+            return;
+        var added = _state.AddCustomApi(_strings.NewApiDefaultName);
+        _selectedProvider = added;
+        RebuildSidebar();
+        RebuildDetail();
+        DirtyChanged?.Invoke();
     }
 
     private void OnDiscoverT3CheckedChanged(object? sender, RoutedEventArgs e)
@@ -275,12 +291,13 @@ public partial class AgentConfigView : UserControl
             var label = surface.Surface switch
             {
                 AgentSurface.Acp => "ACP",
+                AgentSurface.Api => "API",
                 AgentSurface.Terminal => "CLI",
                 AgentSurface.Desktop => "Desktop",
                 AgentSurface.Ide => "IDE",
                 _ => surface.DisplayName
             };
-            badges.Children.Add(BuildMiniTag(label, surface.Surface == AgentSurface.Acp));
+            badges.Children.Add(BuildMiniTag(label, surface.Surface is AgentSurface.Acp or AgentSurface.Api));
         }
 
         if (provider.Source != AgentProviderSource.BuiltIn)
@@ -332,19 +349,21 @@ public partial class AgentConfigView : UserControl
 
         var provider = _selectedProvider;
         DetailHost.Children.Add(BuildBasicInfoCard(provider));
-        DetailHost.Children.Add(BuildEnvironmentCard(provider));
+        if (!provider.IsPureApi)
+            DetailHost.Children.Add(BuildEnvironmentCard(provider));
 
         foreach (var surface in provider.Surfaces)
             DetailHost.Children.Add(BuildSurfaceCard(provider, surface));
 
+        var extraModesRow = new WrapPanel { Orientation = Orientation.Horizontal };
         if (!provider.HasAcpSurface)
         {
             var addAcpBtn = new Button
             {
                 Content = _strings.AddAcpSurface,
                 Padding = new Thickness(12, 6),
-                FontSize = 12,
-                HorizontalAlignment = HorizontalAlignment.Left
+                Margin = new Thickness(0, 0, 8, 4),
+                FontSize = 12
             };
             addAcpBtn.Click += (_, _) =>
             {
@@ -353,8 +372,28 @@ public partial class AgentConfigView : UserControl
                 RebuildDetail();
                 DirtyChanged?.Invoke();
             };
-            DetailHost.Children.Add(addAcpBtn);
+            extraModesRow.Children.Add(addAcpBtn);
         }
+        if (!provider.HasApiSurface)
+        {
+            var addApiBtn = new Button
+            {
+                Content = _strings.AddApiSurface,
+                Padding = new Thickness(12, 6),
+                Margin = new Thickness(0, 0, 8, 4),
+                FontSize = 12
+            };
+            addApiBtn.Click += (_, _) =>
+            {
+                _state.AddApiSurface(provider);
+                RebuildSidebar();
+                RebuildDetail();
+                DirtyChanged?.Invoke();
+            };
+            extraModesRow.Children.Add(addApiBtn);
+        }
+        if (extraModesRow.Children.Count > 0)
+            DetailHost.Children.Add(extraModesRow);
     }
 
     private Border BuildBasicInfoCard(EditableProviderModel provider)
@@ -598,9 +637,13 @@ public partial class AgentConfigView : UserControl
 
     private Border BuildSurfaceCard(EditableProviderModel provider, EditableSurfaceModel surface)
     {
+        if (surface.Surface == AgentSurface.Api)
+            return BuildApiSurfaceCard(provider, surface);
+
         var surfaceTitle = surface.Surface switch
         {
             AgentSurface.Acp => "ACP",
+            AgentSurface.Api => "API",
             AgentSurface.Terminal => "CLI",
             AgentSurface.Desktop => "Desktop",
             AgentSurface.Ide => "IDE",
@@ -796,6 +839,257 @@ public partial class AgentConfigView : UserControl
         }
 
         return WrapCard(content);
+    }
+
+    private Border BuildApiSurfaceCard(EditableProviderModel provider, EditableSurfaceModel surface)
+    {
+        var api = surface.Api ??= new EditableApiModel();
+
+        var header = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"),
+            ColumnSpacing = 10
+        };
+        header.Children.Add(new TextBlock
+        {
+            Text = "API",
+            FontSize = 13.5,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        if (provider.Surfaces.Count > 1)
+        {
+            var surfEnabled = new CheckBox
+            {
+                Content = _strings.Enabled,
+                IsChecked = surface.Enabled,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            surfEnabled.IsCheckedChanged += (_, _) =>
+            {
+                surface.Enabled = surfEnabled.IsChecked == true;
+                DirtyChanged?.Invoke();
+            };
+            Grid.SetColumn(surfEnabled, 1);
+            header.Children.Add(surfEnabled);
+        }
+
+        if (!surface.IsBaseline && provider.Surfaces.Count > 1)
+        {
+            var removeSurfBtn = new Button
+            {
+                Content = _strings.RemoveSurface,
+                Padding = new Thickness(8, 2),
+                MinHeight = 26,
+                FontSize = 11.5
+            };
+            removeSurfBtn[!Button.ForegroundProperty] = new DynamicResourceExtension("DangerBrush");
+            removeSurfBtn.Click += (_, _) =>
+            {
+                if (_state?.RemoveSurface(provider, surface) == true)
+                {
+                    RebuildSidebar();
+                    RebuildDetail();
+                    DirtyChanged?.Invoke();
+                }
+            };
+            Grid.SetColumn(removeSurfBtn, 3);
+            header.Children.Add(removeSurfBtn);
+        }
+
+        var protocolOptions = new[]
+        {
+            new KeyValuePair<AgentApiProtocol, string>(AgentApiProtocol.OpenAiCompatible, _strings.ApiProtocolOpenAi),
+            new KeyValuePair<AgentApiProtocol, string>(AgentApiProtocol.Anthropic, _strings.ApiProtocolAnthropic)
+        };
+        var protocolBox = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinHeight = 32,
+            FontSize = 12.5,
+            ItemsSource = protocolOptions.Select(p => p.Value).ToArray(),
+            SelectedIndex = api.Protocol == AgentApiProtocol.Anthropic ? 1 : 0
+        };
+
+        var baseUrlBox = new TextBox
+        {
+            Text = api.BaseUrl,
+            PlaceholderText = api.Protocol == AgentApiProtocol.Anthropic
+                ? "https://api.anthropic.com"
+                : "https://api.openai.com/v1",
+            FontFamily = DefaultMonoFont,
+            FontSize = 12,
+            MinHeight = 32
+        };
+
+        var apiKeyBox = new TextBox
+        {
+            Text = api.ApiKey,
+            PlaceholderText = _strings.ApiKeyPlaceholder,
+            PasswordChar = '•',
+            RevealPassword = false,
+            FontFamily = DefaultMonoFont,
+            FontSize = 12,
+            MinHeight = 32
+        };
+        var toggleKeyBtn = new Button
+        {
+            Content = _strings.ApiShowKey,
+            MinHeight = 32,
+            Padding = new Thickness(8, 0),
+            FontSize = 11.5
+        };
+        toggleKeyBtn.Click += (_, _) =>
+        {
+            apiKeyBox.RevealPassword = !apiKeyBox.RevealPassword;
+            toggleKeyBtn.Content = apiKeyBox.RevealPassword ? _strings.ApiHideKey : _strings.ApiShowKey;
+        };
+        var apiKeyRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 6,
+            Children = { apiKeyBox, toggleKeyBtn }
+        };
+        Grid.SetColumn(toggleKeyBtn, 1);
+
+        var apiKeyEnvBox = new TextBox
+        {
+            Text = api.ApiKeyEnv,
+            PlaceholderText = api.Protocol == AgentApiProtocol.Anthropic ? "ANTHROPIC_API_KEY" : _strings.ApiKeyEnvPlaceholder,
+            FontFamily = DefaultMonoFont,
+            FontSize = 12,
+            MinHeight = 32
+        };
+
+        var modelBox = new TextBox
+        {
+            Text = api.Model,
+            PlaceholderText = _strings.ApiModelPlaceholder,
+            FontFamily = DefaultMonoFont,
+            FontSize = 12,
+            MinHeight = 32
+        };
+
+        var maxTokensBox = new TextBox
+        {
+            Text = api.MaxTokens,
+            PlaceholderText = _strings.ApiMaxTokensPlaceholder,
+            FontFamily = DefaultMonoFont,
+            FontSize = 12,
+            MinHeight = 32
+        };
+
+        var modelsBox = new TextBox
+        {
+            Text = string.Join(Environment.NewLine, api.Models),
+            PlaceholderText = _strings.ApiModelsPlaceholder,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            FontFamily = DefaultMonoFont,
+            FontSize = 12,
+            MinHeight = 58,
+            MaxHeight = 120
+        };
+
+        var systemPromptBox = new TextBox
+        {
+            Text = api.SystemPrompt,
+            PlaceholderText = _strings.ApiSystemPromptPlaceholder,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            MinHeight = 58,
+            MaxHeight = 120
+        };
+
+        protocolBox.SelectionChanged += (_, _) =>
+        {
+            api.Protocol = protocolBox.SelectedIndex == 1 ? AgentApiProtocol.Anthropic : AgentApiProtocol.OpenAiCompatible;
+            baseUrlBox.PlaceholderText = api.Protocol == AgentApiProtocol.Anthropic
+                ? "https://api.anthropic.com"
+                : "https://api.openai.com/v1";
+            apiKeyEnvBox.PlaceholderText = api.Protocol == AgentApiProtocol.Anthropic
+                ? "ANTHROPIC_API_KEY"
+                : _strings.ApiKeyEnvPlaceholder;
+            DirtyChanged?.Invoke();
+        };
+        baseUrlBox.TextChanged += (_, _) => { api.BaseUrl = baseUrlBox.Text ?? ""; DirtyChanged?.Invoke(); };
+        apiKeyBox.TextChanged += (_, _) => { api.ApiKey = apiKeyBox.Text ?? ""; DirtyChanged?.Invoke(); };
+        apiKeyEnvBox.TextChanged += (_, _) => { api.ApiKeyEnv = apiKeyEnvBox.Text ?? ""; DirtyChanged?.Invoke(); };
+        modelBox.TextChanged += (_, _) => { api.Model = modelBox.Text ?? ""; DirtyChanged?.Invoke(); };
+        maxTokensBox.TextChanged += (_, _) => { api.MaxTokens = maxTokensBox.Text ?? ""; DirtyChanged?.Invoke(); };
+        modelsBox.TextChanged += (_, _) => { api.Models = SplitLines(modelsBox.Text); DirtyChanged?.Invoke(); };
+        systemPromptBox.TextChanged += (_, _) => { api.SystemPrompt = systemPromptBox.Text ?? ""; DirtyChanged?.Invoke(); };
+
+        // Quick preset chips for common API providers
+        var presets = new (string Label, AgentApiProtocol Protocol, string BaseUrl, string KeyEnv, string Model)[]
+        {
+            ("OpenAI", AgentApiProtocol.OpenAiCompatible, "https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4o"),
+            ("DeepSeek", AgentApiProtocol.OpenAiCompatible, "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
+            ("Anthropic", AgentApiProtocol.Anthropic, "https://api.anthropic.com", "ANTHROPIC_API_KEY", "claude-sonnet-4-5"),
+            ("Ollama", AgentApiProtocol.OpenAiCompatible, "http://localhost:11434/v1", "", "qwen2.5:14b")
+        };
+        var presetRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var preset in presets)
+        {
+            var btn = new Button
+            {
+                Content = new TextBlock { Text = preset.Label, FontSize = 11.5 },
+                Padding = new Thickness(9, 2),
+                MinHeight = 24,
+                Margin = new Thickness(0, 0, 6, 4)
+            };
+            btn.Click += (_, _) =>
+            {
+                protocolBox.SelectedIndex = preset.Protocol == AgentApiProtocol.Anthropic ? 1 : 0;
+                baseUrlBox.Text = preset.BaseUrl;
+                apiKeyEnvBox.Text = preset.KeyEnv;
+                modelBox.Text = preset.Model;
+            };
+            presetRow.Children.Add(btn);
+        }
+
+        var credGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            ColumnSpacing = 12,
+            Children =
+            {
+                BuildField(_strings.ApiKeyLabel, apiKeyRow),
+                BuildField(_strings.ApiKeyEnvLabel, apiKeyEnvBox)
+            }
+        };
+        Grid.SetColumn(credGrid.Children[1], 1);
+
+        var modelGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("2*,*"),
+            ColumnSpacing = 12,
+            Children =
+            {
+                BuildField(_strings.ApiModelLabel, modelBox),
+                BuildField(_strings.ApiMaxTokensLabel, maxTokensBox)
+            }
+        };
+        Grid.SetColumn(modelGrid.Children[1], 1);
+
+        return WrapCard(new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                header,
+                presetRow,
+                BuildField(_strings.ApiProtocolLabel, protocolBox),
+                BuildField(_strings.ApiBaseUrlLabel, baseUrlBox),
+                credGrid,
+                modelGrid,
+                BuildField(_strings.ApiModelsLabel, modelsBox),
+                BuildField(_strings.ApiSystemPromptLabel, systemPromptBox)
+            }
+        });
     }
 
     private void RebuildEnvRows(

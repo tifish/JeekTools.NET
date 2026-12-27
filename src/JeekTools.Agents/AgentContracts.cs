@@ -7,8 +7,8 @@ public enum AgentAvailability
     Missing, Installed, ProtocolRegistered, WebLauncher, InstallerAvailable, UnsupportedPlatform
 }
 
-public enum AgentSurface { Terminal, Desktop, Ide, Acp }
-public enum AgentLaunchMode { EmbeddedTerminal, ExternalTerminal, Desktop, Ide, Acp }
+public enum AgentSurface { Terminal, Desktop, Ide, Acp, Api }
+public enum AgentLaunchMode { EmbeddedTerminal, ExternalTerminal, Desktop, Ide, Acp, Api }
 public enum AgentInstallKind { Command, DownloadPage, Instructions }
 public enum AgentLaunchStatus
 {
@@ -54,7 +54,7 @@ public sealed record AgentLaunchRequest(
 
 public sealed record AgentLaunchPlan(
     AgentLaunchRequest Request, AgentProviderInfo Provider, AgentCommand? Command = null,
-    Uri? LauncherUri = null, string? Instructions = null);
+    Uri? LauncherUri = null, string? Instructions = null, AgentApiConfig? ApiConfig = null);
 
 /// <summary>The caller owns the session returned for TerminalCreated or AcpCreated. External windows remain independent.</summary>
 public sealed record AgentLaunchResult(

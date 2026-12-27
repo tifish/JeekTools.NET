@@ -106,7 +106,7 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
         return true;
     }
 
-    private string? Variable(string name) => name.ToUpperInvariant() switch
+    internal string? Variable(string name) => name.ToUpperInvariant() switch
     {
         "USERPROFILE" => environment.Folder(Environment.SpecialFolder.UserProfile),
         "LOCALAPPDATA" => environment.Folder(Environment.SpecialFolder.LocalApplicationData),

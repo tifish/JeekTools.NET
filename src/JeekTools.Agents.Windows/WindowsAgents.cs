@@ -1,4 +1,5 @@
 using System.Security.Principal;
+using JeekTools.Agents.Api;
 
 namespace JeekTools.Agents.Windows;
 
@@ -220,6 +221,7 @@ public sealed class WindowsAgentProvider : IAgentProvider
             AgentSurface.Desktop => [AgentLaunchMode.Desktop],
             AgentSurface.Ide => [AgentLaunchMode.Ide],
             AgentSurface.Acp => [AgentLaunchMode.Acp],
+            AgentSurface.Api => [AgentLaunchMode.Api],
             _ => throw new ArgumentException("Invalid surface.")
         };
         var modes = config.LaunchModes ?? supported;
@@ -235,6 +237,27 @@ public sealed class WindowsAgentProvider : IAgentProvider
     private AgentProviderInfo Probe(AgentSurfaceDescriptor surface)
     {
         var config = _surfaces[surface.Id];
+        if (surface.Surface == AgentSurface.Api)
+        {
+            var api = config.Launch?.Api;
+            var hasModel = api != null
+                && (!string.IsNullOrWhiteSpace(api.Model) || api.Models?.Any(m => !string.IsNullOrWhiteSpace(m)) == true);
+            var env = MergeEnvironment(_providerEnvironment, config.Launch?.Environment);
+            var resolvedKey = api != null ? ResolveApiKey(api, env) : null;
+            var keyOk = !string.IsNullOrWhiteSpace(resolvedKey) || (api != null && LlmApiClient.IsLoopbackBaseUrl(api.BaseUrl));
+            var apiAvailable = hasModel && keyOk;
+            AgentInstallPlan? apiHint = null;
+            if (!apiAvailable)
+            {
+                var detail = !hasModel
+                    ? "Configure a model in AI Agent settings."
+                    : !string.IsNullOrWhiteSpace(api?.ApiKeyEnv)
+                        ? $"Set environment variable {api.ApiKeyEnv} or configure an API key."
+                        : "Configure an API key in AI Agent settings.";
+                apiHint = new AgentInstallPlan(AgentInstallKind.Instructions, detail);
+            }
+            return new(Descriptor, surface, apiAvailable ? AgentAvailability.Installed : AgentAvailability.Missing, InstallPlan: apiHint);
+        }
         var requiredOk = _locator.AllRequiredFilesExist(config.Probe?.RequiredFiles);
         var path = requiredOk ? _locator.Locate(config.Probe) : null;
         var availability = path == null || config.Probe?.Strategy == "protocol-only" ? AgentAvailability.Missing
@@ -267,6 +290,16 @@ public sealed class WindowsAgentProvider : IAgentProvider
             return new(request, provider, LauncherUri: new(WindowsAgents.Expand(uri!, request, scheme: provider.LauncherUri!.Scheme)));
         }
         if (launch.Strategy == "t3-code-app") return new(request, provider, Instructions: "t3 app");
+        if (request.LaunchMode == AgentLaunchMode.Api)
+        {
+            var api = launch.Api ?? throw new InvalidOperationException("Missing API configuration.");
+            var env = MergeEnvironment(_providerEnvironment, launch.Environment);
+            var resolvedKey = ResolveApiKey(api, env);
+            var effectiveApi = string.IsNullOrWhiteSpace(api.ApiKey) && !string.IsNullOrWhiteSpace(resolvedKey)
+                ? api with { ApiKey = resolvedKey }
+                : api;
+            return new(request, provider, ApiConfig: effectiveApi);
+        }
         var args = WindowsAgents.Arguments(launch, request, _piExtension, _isElevated);
         if (launch.CordisPatchTarget is { } id && _patches.TryGetValue(id, out var relative))
         {
@@ -290,4 +323,10 @@ public sealed class WindowsAgentProvider : IAgentProvider
             merged[key] = value;
         return merged;
     }
+
+    private string? ResolveApiKey(AgentApiConfig api, IReadOnlyDictionary<string, string>? env) =>
+        LlmApiClient.ResolveApiKey(api, name =>
+            env != null && env.TryGetValue(name, out var configured) && !string.IsNullOrWhiteSpace(configured)
+                ? configured
+                : _locator.Variable(name));
 }
