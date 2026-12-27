@@ -52,13 +52,21 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: MyApp 最新版
+          name: MyApp Latest
           body: |
+            This release always tracks the latest stable build without accumulating historical versions.
+
+            - **Windows Desktop**: `MyApp-desktop-win-x64.zip`
+            - **Android**: `MyApp-android.apk`
+            - **China Mirror (Tencent CNB)**: <https://cnb.cool/${{ env.CNB_REPO }}/-/releases/tag/${{ env.RELEASE_TAG }}>
+
+            ---
+
             本发行版始终保留最新正式版本，不堆积历史版本。
 
-            - Windows 桌面端：`MyApp-desktop-win-x64.zip`
-            - Android 移动端：`MyApp-android.apk`
-            - 国内高速镜像（腾讯 CNB）：<https://cnb.cool/${{ env.CNB_REPO }}/-/releases/tag/${{ env.RELEASE_TAG }}>
+            - **Windows 桌面端**：`MyApp-desktop-win-x64.zip`
+            - **Android 移动端**：`MyApp-android.apk`
+            - **国内高速镜像（腾讯 CNB）**：<https://cnb.cool/${{ env.CNB_REPO }}/-/releases/tag/${{ env.RELEASE_TAG }}>
           files: |
             ${{ env.APK_FILE }}
             ${{ env.MANIFEST_FILE }}
