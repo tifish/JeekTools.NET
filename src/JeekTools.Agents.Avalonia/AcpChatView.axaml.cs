@@ -47,6 +47,7 @@ public partial class AcpChatView : UserControl
 
     public AcpChatView()
     {
+        AgentThemeDefaults.EnsureFallbacks(this);
         InitializeComponent();
 
         _renderTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Render, OnRenderTick);

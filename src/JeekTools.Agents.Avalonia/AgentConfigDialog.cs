@@ -93,6 +93,7 @@ public static class AgentConfigDialog
             CanResize = true,
             Content = layout
         };
+        AgentThemeDefaults.EnsureFallbacks(dialog);
 
         saveBtn.Click += (_, _) =>
         {

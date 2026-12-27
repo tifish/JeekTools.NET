@@ -34,7 +34,17 @@ internal sealed class McpPipeServer(
             return;
         }
 
-        _ = Task.Run(() => AcceptLoopAsync(cancellation.Token));
+        NamedPipeServerStream? initialPipe = null;
+        try
+        {
+            initialPipe = CreateServerStream();
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning($"Could not create initial pipe instance for {PipeName}: {ex.Message}");
+        }
+
+        _ = Task.Run(() => AcceptLoopAsync(initialPipe, cancellation.Token));
         Log.ZLogInformation($"MCP pipe server listening on \\\\.\\pipe\\{PipeName}");
     }
 
@@ -58,21 +68,29 @@ internal sealed class McpPipeServer(
         }
     }
 
-    private async Task AcceptLoopAsync(CancellationToken token)
+    private async Task AcceptLoopAsync(NamedPipeServerStream? initialPipe, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
             NamedPipeServerStream pipe;
-            try
+            if (initialPipe is not null)
             {
-                pipe = CreateServerStream();
+                pipe = initialPipe;
+                initialPipe = null;
             }
-            catch (Exception ex)
+            else
             {
-                Log.ZLogWarning($"Could not create a pipe instance for {PipeName}: {ex.Message}");
-                try { await Task.Delay(1000, token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { break; }
-                continue;
+                try
+                {
+                    pipe = CreateServerStream();
+                }
+                catch (Exception ex)
+                {
+                    Log.ZLogWarning($"Could not create a pipe instance for {PipeName}: {ex.Message}");
+                    try { await Task.Delay(1000, token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
+                    continue;
+                }
             }
 
             try

@@ -29,6 +29,7 @@ public partial class AgentConfigView : UserControl
 
     public AgentConfigView()
     {
+        AgentThemeDefaults.EnsureFallbacks(this);
         InitializeComponent();
         ApplyStrings();
     }
