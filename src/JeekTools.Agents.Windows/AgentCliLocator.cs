@@ -87,6 +87,24 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
     public static AgentCliLocator Default { get; } = new(new());
     public string? FindProtocolHandler(string scheme) => environment.FindProtocolHandler(scheme);
     public bool IsUriSchemeRegistered(string scheme) => environment.IsUriSchemeRegistered(scheme);
+    internal bool FileExists(string path) => environment.Exists(path);
+
+    public bool AllRequiredFilesExist(string[]? requiredFiles)
+    {
+        if (requiredFiles is null || requiredFiles.Length == 0)
+            return true;
+
+        foreach (var template in requiredFiles)
+        {
+            if (string.IsNullOrWhiteSpace(template))
+                continue;
+            var expanded = AgentPaths.Expand(template, Variable);
+            if (expanded is null || !environment.Exists(expanded))
+                return false;
+        }
+
+        return true;
+    }
 
     private string? Variable(string name) => name.ToUpperInvariant() switch
     {
@@ -103,6 +121,37 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
     {
         if (probe == null) return null;
         string Resolve(string path) => probe.ResolveLinks == false ? path : ResolveRealPath(path, probe.PreserveShims != false);
+        if (!string.IsNullOrWhiteSpace(probe.Command))
+        {
+            var rawCommand = probe.Command.Trim();
+            var isPath = Path.IsPathRooted(rawCommand)
+                || rawCommand.Contains('\\')
+                || rawCommand.Contains('/')
+                || rawCommand.Contains('%');
+            if (isPath)
+                return AgentPaths.Expand(rawCommand, Variable) is { } expanded && environment.Exists(expanded)
+                    ? Resolve(expanded)
+                    : null;
+
+            string[] candidates = Path.HasExtension(rawCommand)
+                ? [rawCommand]
+                : [$"{rawCommand}.exe", $"{rawCommand}.cmd", rawCommand];
+            foreach (var name in candidates)
+                if (FindOnPath(name) is { } found) return Resolve(found);
+            string[] fallbackDirs = [
+                "%APPDATA%/npm", "%PNPM_HOME%", "%LOCALAPPDATA%/pnpm", "%LOCALAPPDATA%/Yarn/bin",
+                "%USERPROFILE%/.yarn/bin", "%USERPROFILE%/.bun/bin", "%NVM_SYMLINK%", "%ProgramFiles%/nodejs",
+                "%USERPROFILE%/scoop/shims", "%LOCALAPPDATA%/Microsoft/WinGet/Links"
+            ];
+            foreach (var directory in fallbackDirs)
+                if (AgentPaths.Expand(directory, Variable) is { } root)
+                    foreach (var name in candidates)
+                    {
+                        var candidate = Path.Combine(root, name);
+                        if (environment.Exists(candidate)) return Resolve(candidate);
+                    }
+            return null;
+        }
         foreach (var name in probe.EnvironmentVariables ?? [])
             if (Variable(name) is { Length: > 0 } file && environment.Exists(file)) return Resolve(file);
         foreach (var template in probe.Paths ?? [])
@@ -245,7 +294,7 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
         return null;
     }
 
-    private System.Collections.Generic.IEnumerable<string> EnumerateT3CodeHomes()
+    internal System.Collections.Generic.IEnumerable<string> EnumerateT3CodeHomes()
     {
         if (environment.Variable("T3CODE_HOME") is { Length: > 0 } configured)
         {

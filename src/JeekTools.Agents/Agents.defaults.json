@@ -399,6 +399,44 @@
             "DownloadUrl": "https://github.com/copilot/app"
           },
           "SupportsWorkspace": false
+        },
+        {
+          "Id": "acp",
+          "Surface": "Acp",
+          "DisplayName": "ACP",
+          "LaunchModes": [
+            "Acp"
+          ],
+          "Probe": {
+            "Executables": [
+              "copilot.exe",
+              "copilot.cmd",
+              "copilot"
+            ],
+            "Paths": [
+              "%APPDATA%/npm/copilot.cmd",
+              "%APPDATA%/npm/copilot.exe",
+              "%LOCALAPPDATA%/Microsoft/WinGet/Links/copilot.exe"
+            ]
+          },
+          "Launch": {
+            "Arguments": [
+              "--acp",
+              "--stdio"
+            ]
+          },
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "winget install GitHub.Copilot",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "winget install GitHub.Copilot"
+            ]
+          }
         }
       ]
     },
@@ -512,6 +550,43 @@
             ]
           },
           "Launch": {},
+          "Install": {
+            "Kind": "Command",
+            "DisplayText": "npm install -g opencode-ai",
+            "Command": "powershell.exe",
+            "Arguments": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-Command",
+              "npm install -g opencode-ai"
+            ]
+          }
+        },
+        {
+          "Id": "acp",
+          "Surface": "Acp",
+          "DisplayName": "ACP",
+          "LaunchModes": [
+            "Acp"
+          ],
+          "Probe": {
+            "Executables": [
+              "opencode.exe",
+              "opencode.cmd",
+              "opencode"
+            ],
+            "Paths": [
+              "%USERPROFILE%/.opencode/bin/opencode.exe",
+              "%APPDATA%/npm/opencode.cmd",
+              "%APPDATA%/npm/opencode.exe"
+            ]
+          },
+          "Launch": {
+            "Arguments": [
+              "acp"
+            ]
+          },
           "Install": {
             "Kind": "Command",
             "DisplayText": "npm install -g opencode-ai",

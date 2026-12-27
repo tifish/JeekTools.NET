@@ -86,7 +86,20 @@ public sealed partial class ConPtySession : IDisposable, IAgentTerminalSession
         IReadOnlyList<string> arguments,
         int cols,
         int rows,
-        string? workingDirectory)
+        string? workingDirectory) =>
+        Start(exePath, arguments, cols, rows, workingDirectory, environment: null);
+
+    /// <summary>
+    /// Starts <paramref name="exePath"/> under a new pseudo console, optionally in
+    /// <paramref name="workingDirectory"/> (created when missing) with extra child environment variables.
+    /// </summary>
+    public static ConPtySession Start(
+        string exePath,
+        IReadOnlyList<string> arguments,
+        int cols,
+        int rows,
+        string? workingDirectory,
+        IReadOnlyDictionary<string, string>? environment)
     {
         CreatePipePair(out var inputRead, out var inputWrite);
         SafeFileHandle? outputRead = null, outputWrite = null;
@@ -113,7 +126,8 @@ public sealed partial class ConPtySession : IDisposable, IAgentTerminalSession
                 pseudoConsole,
                 BuildCommandLine(exePath, arguments),
                 string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
-                job);
+                job,
+                environment);
 
             var session = new ConPtySession(pseudoConsole, inputWrite, outputRead, process, job);
             session.StartReadLoop();
@@ -334,7 +348,8 @@ public sealed partial class ConPtySession : IDisposable, IAgentTerminalSession
         IntPtr pseudoConsole,
         string commandLine,
         string? workingDirectory,
-        SafeFileHandle job)
+        SafeFileHandle job,
+        IReadOnlyDictionary<string, string>? environmentOverrides)
     {
         var attributeListSize = IntPtr.Zero;
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attributeListSize);
@@ -350,6 +365,17 @@ public sealed partial class ConPtySession : IDisposable, IAgentTerminalSession
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
                 variables[(string)entry.Key] = (string)entry.Value!;
             variables["TERM"] = "xterm-256color";
+            if (environmentOverrides != null)
+            {
+                foreach (var (key, value) in environmentOverrides)
+                {
+                    if (string.IsNullOrWhiteSpace(key))
+                        continue;
+                    variables[key] = value.Contains('%')
+                        ? Environment.ExpandEnvironmentVariables(value)
+                        : value;
+                }
+            }
             environment = Marshal.StringToHGlobalUni(
                 string.Join('\0', variables.Select(entry => $"{entry.Key}={entry.Value}")) + "\0\0");
             // CreateProcessW may modify lpCommandLine in place, so hand it a mutable buffer.

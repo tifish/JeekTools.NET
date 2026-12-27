@@ -1,0 +1,70 @@
+namespace JeekTools.Agents.Avalonia;
+
+/// <summary>
+/// Localizable UI strings for <see cref="AcpChatView"/>. Hosts can pass <see cref="English"/>,
+/// <see cref="ZhCn"/>, or construct a custom instance from their own localization catalog.
+/// </summary>
+public sealed record AcpChatStrings(
+    string PromptPlaceholder = "Message agent… (Enter to send, Shift+Enter for newline, / for commands)",
+    string Send = "Send",
+    string Stop = "Stop",
+    string NewChat = "New chat",
+    string NewChatToolTip = "Start a fresh ACP session without restarting the agent",
+    string Thinking = "Thinking…",
+    string Thought = "Thought",
+    string ToolRunning = "Running",
+    string ToolCompleted = "Completed",
+    string ToolFailed = "Failed",
+    string PlanTitle = "Plan",
+    string PermissionRequired = "Permission required",
+    string Cancel = "Cancel",
+    string Copy = "Copy",
+    string Copied = "Copied",
+    string EmptyTitle = "ACP session ready",
+    string EmptyHint = "Ask a question, run a task, or type / for agent commands.",
+    string Connecting = "Connecting to ACP agent…",
+    string Disconnected = "ACP session disconnected.",
+    string ScrollToBottom = "Latest",
+    string AttachImage = "Attach image",
+    string RemoveAttachment = "Remove",
+    string You = "You",
+    string Assistant = "Assistant",
+    string ImageBadgeFormat = "[{0} image(s)]",
+    string AutoApprove = "Auto-approve",
+    string AutoApproveToolTip = "Automatically approve agent permission requests in this session",
+    string AutoExpandThoughts = "Expand thinking",
+    string AutoExpandThoughtsToolTip = "Automatically expand thinking blocks")
+{
+    public static AcpChatStrings English { get; } = new();
+
+    public static AcpChatStrings ZhCn { get; } = new(
+        PromptPlaceholder: "给 Agent 发消息…（Enter 发送，Shift+Enter 换行，输入 / 查看命令）",
+        Send: "发送",
+        Stop: "停止",
+        NewChat: "新对话",
+        NewChatToolTip: "在不重启进程的情况下开启新的 ACP 会话",
+        Thinking: "思考中…",
+        Thought: "思考过程",
+        ToolRunning: "执行中",
+        ToolCompleted: "已完成",
+        ToolFailed: "失败",
+        PlanTitle: "执行计划",
+        PermissionRequired: "需要权限确认",
+        Cancel: "取消",
+        Copy: "复制",
+        Copied: "已复制",
+        EmptyTitle: "ACP 会话已就绪",
+        EmptyHint: "可以直接提问、执行任务，或输入 / 选择 Agent 命令。",
+        Connecting: "正在连接 ACP Agent…",
+        Disconnected: "ACP 会话已断开。",
+        ScrollToBottom: "回到底部",
+        AttachImage: "附加图片",
+        RemoveAttachment: "移除",
+        You: "你",
+        Assistant: "助手",
+        ImageBadgeFormat: "[{0} 张图片]",
+        AutoApprove: "自动批准",
+        AutoApproveToolTip: "自动批准本会话中 Agent 发起的权限请求",
+        AutoExpandThoughts: "展开思考",
+        AutoExpandThoughtsToolTip: "自动展开思考节点内容");
+}

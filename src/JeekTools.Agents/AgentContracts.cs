@@ -1,3 +1,5 @@
+using JeekTools.Agents.Acp;
+
 namespace JeekTools.Agents;
 
 public enum AgentAvailability
@@ -5,12 +7,12 @@ public enum AgentAvailability
     Missing, Installed, ProtocolRegistered, WebLauncher, InstallerAvailable, UnsupportedPlatform
 }
 
-public enum AgentSurface { Terminal, Desktop, Ide }
-public enum AgentLaunchMode { EmbeddedTerminal, ExternalTerminal, Desktop, Ide }
+public enum AgentSurface { Terminal, Desktop, Ide, Acp }
+public enum AgentLaunchMode { EmbeddedTerminal, ExternalTerminal, Desktop, Ide, Acp }
 public enum AgentInstallKind { Command, DownloadPage, Instructions }
 public enum AgentLaunchStatus
 {
-    Failed, TerminalCreated, ExternalOpened, InstallerOpened, WorkspaceReady, Unsupported, Cancelled
+    Failed, TerminalCreated, AcpCreated, ExternalOpened, InstallerOpened, WorkspaceReady, Unsupported, Cancelled
 }
 
 public sealed record AgentCapabilities(
@@ -25,7 +27,8 @@ public sealed record AgentDescriptor(
     string Id, string DisplayName, IReadOnlyList<AgentSurfaceDescriptor> Surfaces,
     bool HideWhenUnavailable = false);
 
-public sealed record AgentCommand(string FileName, IReadOnlyList<string> Arguments);
+public sealed record AgentCommand(string FileName, IReadOnlyList<string> Arguments,
+    IReadOnlyDictionary<string, string>? Environment = null);
 
 public sealed record AgentInstallPlan(
     AgentInstallKind Kind, string DisplayText, AgentCommand? Command = null, Uri? DownloadPage = null);
@@ -53,9 +56,10 @@ public sealed record AgentLaunchPlan(
     AgentLaunchRequest Request, AgentProviderInfo Provider, AgentCommand? Command = null,
     Uri? LauncherUri = null, string? Instructions = null);
 
-/// <summary>The caller owns the session returned for TerminalCreated. External windows remain independent.</summary>
+/// <summary>The caller owns the session returned for TerminalCreated or AcpCreated. External windows remain independent.</summary>
 public sealed record AgentLaunchResult(
-    AgentLaunchStatus Status, IAgentTerminalSession? Session = null, string? Message = null);
+    AgentLaunchStatus Status, IAgentTerminalSession? Session = null, string? Message = null,
+    IAgentAcpSession? AcpSession = null);
 
 public interface IAgentProvider
 {

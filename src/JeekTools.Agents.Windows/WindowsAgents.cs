@@ -32,14 +32,47 @@ public static class WindowsAgents
 {
     private static readonly AgentRegistryConfig Defaults = AgentRegistryConfig.Defaults;
 
+    public static (AgentRegistryConfig Baseline, IReadOnlySet<string> T3ProviderIds) LoadBaseline(
+        bool discoverT3Acp = false, AgentProbeEnvironment? environment = null)
+    {
+        var baseline = Defaults;
+        var t3Ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (discoverT3Acp)
+        {
+            var locator = environment == null ? AgentCliLocator.Default : new AgentCliLocator(environment);
+            var discovered = T3CodeAcpDiscovery.DiscoverProviders(locator);
+            if (discovered.Count > 0)
+            {
+                foreach (var item in discovered)
+                    t3Ids.Add(item.Id);
+                baseline = AgentRegistryConfig.Merge(baseline, new() { Providers = [.. discovered] });
+            }
+        }
+        return (baseline, t3Ids);
+    }
+
     public static AgentRuntime Create(AgentProbeEnvironment? environment = null,
         string? piExtension = null, Func<bool>? isElevated = null, TimeProvider? clock = null,
-        AgentRegistryConfig? config = null, IAgentConfigStore? store = null)
+        AgentRegistryConfig? config = null, IAgentConfigStore? store = null,
+        bool discoverT3Acp = false, IAgentConfigStore? sharedStore = null)
     {
         if (config != null && store != null) throw new ArgumentException("Specify either config or store.");
-        var overlay = config ?? store?.Load();
-        var effective = overlay == null ? Defaults : AgentRegistryConfig.Merge(Defaults, overlay);
         var locator = environment == null ? AgentCliLocator.Default : new AgentCliLocator(environment);
+        var sharedOverlay = sharedStore?.Load();
+        var appOverlay = config ?? store?.Load();
+        var effectiveDiscoverT3 = appOverlay?.DiscoverT3Acp ?? sharedOverlay?.DiscoverT3Acp ?? discoverT3Acp;
+        var baseline = Defaults;
+        if (effectiveDiscoverT3)
+        {
+            var discovered = T3CodeAcpDiscovery.DiscoverProviders(locator);
+            if (discovered.Count > 0)
+                baseline = AgentRegistryConfig.Merge(baseline, new() { Providers = [.. discovered] });
+        }
+        var effective = baseline;
+        if (sharedOverlay != null)
+            effective = AgentRegistryConfig.Merge(effective, sharedOverlay);
+        if (appOverlay != null)
+            effective = AgentRegistryConfig.Merge(effective, appOverlay);
         var targets = McpConfigCatalog.FromConfig(effective);
         var patches = effective.ProjectTargets.Where(t => t.Enabled != false && t.Format == McpConfigCatalog.ConfigFormat.CordisPatch)
             .ToDictionary(t => t.Id, t => t.Path!, StringComparer.OrdinalIgnoreCase);
@@ -133,6 +166,7 @@ public static class WindowsAgents
             args.AddRange(["-c", "features.daemon_auto_start=false"]);
         if (launch.Strategy == "pi-extension" && !string.IsNullOrWhiteSpace(piExtension))
             args.AddRange(["--extension", piExtension]);
+        Append(launch.ExtraArguments);
         Append(approval?.Mode switch
         {
             McpApprovalMode.AllowServer => launch.AllowServer,
@@ -152,6 +186,7 @@ public sealed class WindowsAgentProvider : IAgentProvider
     private readonly string? _piExtension;
     private readonly Func<bool> _isElevated;
     private readonly Dictionary<string, AgentSurfaceConfig> _surfaces;
+    private readonly IReadOnlyDictionary<string, string>? _providerEnvironment;
     public AgentCliKind Kind { get; }
     public AgentDescriptor Descriptor { get; }
     public T3CodeDesktop.DesktopProfile? DesktopAppProfile { get; }
@@ -164,6 +199,7 @@ public sealed class WindowsAgentProvider : IAgentProvider
         _patches = patches;
         _piExtension = piExtension;
         _isElevated = isElevated;
+        _providerEnvironment = config.Environment;
         _surfaces = config.Surfaces!.Where(s => s.Enabled != false).ToDictionary(s => s.Id, StringComparer.OrdinalIgnoreCase);
         var surfaces = _surfaces.Values.Select(Describe).ToArray();
         if (surfaces.DistinctBy(s => s.Surface).Count() != surfaces.Length)
@@ -183,6 +219,7 @@ public sealed class WindowsAgentProvider : IAgentProvider
             AgentSurface.Terminal => [AgentLaunchMode.EmbeddedTerminal, AgentLaunchMode.ExternalTerminal],
             AgentSurface.Desktop => [AgentLaunchMode.Desktop],
             AgentSurface.Ide => [AgentLaunchMode.Ide],
+            AgentSurface.Acp => [AgentLaunchMode.Acp],
             _ => throw new ArgumentException("Invalid surface.")
         };
         var modes = config.LaunchModes ?? supported;
@@ -198,7 +235,8 @@ public sealed class WindowsAgentProvider : IAgentProvider
     private AgentProviderInfo Probe(AgentSurfaceDescriptor surface)
     {
         var config = _surfaces[surface.Id];
-        var path = _locator.Locate(config.Probe);
+        var requiredOk = _locator.AllRequiredFilesExist(config.Probe?.RequiredFiles);
+        var path = requiredOk ? _locator.Locate(config.Probe) : null;
         var availability = path == null || config.Probe?.Strategy == "protocol-only" ? AgentAvailability.Missing
             : config.Launch?.InstallerFallback == true ? AgentAvailability.InstallerAvailable : AgentAvailability.Installed;
         Uri? uri = null;
@@ -236,6 +274,20 @@ public sealed class WindowsAgentProvider : IAgentProvider
             if (CordisPatch.ContainsManagedServer(path, request.McpServer?.Name))
                 args = [.. args, "--patch", path];
         }
-        return new(request, provider, new(provider.ExecutablePath!, args));
+        return new(request, provider, new(provider.ExecutablePath!, args, MergeEnvironment(_providerEnvironment, launch.Environment)));
+    }
+
+    private static IReadOnlyDictionary<string, string>? MergeEnvironment(
+        IReadOnlyDictionary<string, string>? providerEnv,
+        IReadOnlyDictionary<string, string>? surfaceEnv)
+    {
+        if (providerEnv == null || providerEnv.Count == 0)
+            return surfaceEnv;
+        if (surfaceEnv == null || surfaceEnv.Count == 0)
+            return providerEnv;
+        var merged = new Dictionary<string, string>(providerEnv, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in surfaceEnv)
+            merged[key] = value;
+        return merged;
     }
 }

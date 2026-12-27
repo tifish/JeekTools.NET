@@ -1,0 +1,91 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="JeekTools.Agents.Avalonia.AgentConfigView"
+             Background="{DynamicResource SurfaceAltBrush}">
+    <DockPanel LastChildFill="True">
+        <!-- Shared config location & global options -->
+        <Border DockPanel.Dock="Top"
+                Padding="16,10"
+                BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource BorderBrushSoft}"
+                Background="{DynamicResource SurfaceBrush}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                <TextBlock x:Name="SharedLocationLabel"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+                <TextBlock x:Name="ConfigPathText"
+                           Grid.Column="1"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           FontFamily="Cascadia Mono, Consolas, monospace"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+                <CheckBox x:Name="DiscoverT3CheckBox"
+                          Grid.Column="2"
+                          FontSize="12"
+                          MinHeight="26"
+                          VerticalAlignment="Center"
+                          IsCheckedChanged="OnDiscoverT3CheckedChanged" />
+                <Button x:Name="OpenFolderButton"
+                        Grid.Column="3"
+                        Padding="10,4"
+                        MinHeight="28"
+                        FontSize="12"
+                        Click="OnOpenFolderClick" />
+            </Grid>
+        </Border>
+
+        <!-- Master-detail split -->
+        <Grid ColumnDefinitions="236,1,*">
+            <!-- Left provider list -->
+            <Border Grid.Column="0"
+                    Background="{DynamicResource SurfaceBrush}">
+                <DockPanel LastChildFill="True">
+                    <Grid DockPanel.Dock="Top"
+                          ColumnDefinitions="*,*"
+                          ColumnSpacing="6"
+                          Margin="10,10,10,8">
+                        <Button x:Name="AddAcpButton"
+                                Grid.Column="0"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                MinHeight="30"
+                                Padding="8,4"
+                                FontSize="12"
+                                Click="OnAddAcpClick" />
+                        <Button x:Name="AddCliButton"
+                                Grid.Column="1"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                MinHeight="30"
+                                Padding="8,4"
+                                FontSize="12"
+                                Click="OnAddCliClick" />
+                    </Grid>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="ProviderListHost"
+                                    Margin="8,2,8,12"
+                                    Spacing="3" />
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="1"
+                    Background="{DynamicResource BorderBrushSoft}" />
+
+            <!-- Right detail editor -->
+            <ScrollViewer x:Name="DetailScroller"
+                          Grid.Column="2"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="DetailHost"
+                            Margin="20,16,20,24"
+                            Spacing="14"
+                            MaxWidth="720"
+                            HorizontalAlignment="Stretch" />
+            </ScrollViewer>
+        </Grid>
+    </DockPanel>
+</UserControl>

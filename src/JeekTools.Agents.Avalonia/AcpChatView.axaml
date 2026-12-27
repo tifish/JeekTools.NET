@@ -1,0 +1,214 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="JeekTools.Agents.Avalonia.AcpChatView"
+             Background="{DynamicResource SurfaceAltBrush}">
+    <DockPanel LastChildFill="True">
+        <!-- Compact session toolbar: dynamic config selectors (Model/Thinking/Mode), auto-approve, usage, New Chat -->
+        <Border x:Name="SessionToolbar"
+                DockPanel.Dock="Top"
+                Padding="12,6"
+                BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource BorderBrushSoft}"
+                Background="{DynamicResource SurfaceBrush}">
+            <Grid HorizontalAlignment="Stretch"
+                  MaxWidth="880"
+                  ColumnDefinitions="*,Auto"
+                  ColumnSpacing="8">
+                <WrapPanel x:Name="ConfigOptionsHost"
+                           Orientation="Horizontal"
+                           VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center">
+                    <CheckBox x:Name="AutoExpandThoughtsCheckBox"
+                              IsChecked="True"
+                              FontSize="11.5"
+                              MinHeight="24"
+                              Padding="4,0,0,0"
+                              VerticalAlignment="Center"
+                              IsCheckedChanged="OnAutoExpandThoughtsCheckedChanged" />
+                    <CheckBox x:Name="AutoApproveCheckBox"
+                              IsChecked="True"
+                              FontSize="11.5"
+                              MinHeight="24"
+                              Padding="4,0,0,0"
+                              VerticalAlignment="Center"
+                              IsCheckedChanged="OnAutoApproveCheckedChanged" />
+                    <TextBlock x:Name="UsageText"
+                               VerticalAlignment="Center"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               IsVisible="False" />
+                    <Button x:Name="NewChatButton"
+                            Padding="8,2"
+                            MinHeight="24"
+                            FontSize="11.5"
+                            Click="OnNewChatClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Bottom dock: centered column matching the reading width (like T3 Code) -->
+        <StackPanel DockPanel.Dock="Bottom"
+                    HorizontalAlignment="Stretch"
+                    MaxWidth="880"
+                    Margin="16,0,16,12"
+                    Spacing="6">
+            <!-- Active Plan strip -->
+            <Border x:Name="PlanBanner"
+                    IsVisible="False"
+                    Padding="10,6"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    Background="{DynamicResource SurfaceBrush}">
+                <Expander x:Name="PlanExpander"
+                          IsExpanded="True"
+                          Padding="0"
+                          Background="Transparent"
+                          BorderThickness="0">
+                    <StackPanel x:Name="PlanItemsHost" Spacing="3" Margin="0,4,0,0" />
+                </Expander>
+            </Border>
+
+            <!-- Permission approval card -->
+            <Border x:Name="PermissionBanner"
+                    IsVisible="False"
+                    Padding="12,9"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource WarningBrush}"
+                    Background="{DynamicResource SurfaceBrush}">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <Border CornerRadius="4"
+                                Padding="5,1"
+                                Background="{DynamicResource WarningBrush}"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="PermissionBadgeText"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="White" />
+                        </Border>
+                        <TextBlock x:Name="PermissionTitleText"
+                                   Grid.Column="1"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                    <Border x:Name="PermissionDetailBox"
+                            IsVisible="False"
+                            CornerRadius="6"
+                            Padding="8,5"
+                            MaxHeight="110"
+                            Background="{DynamicResource SubtleSurfaceBrush}"
+                            BorderThickness="1"
+                            BorderBrush="{DynamicResource BorderBrushSoft}">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <SelectableTextBlock x:Name="PermissionDetailText"
+                                                 FontSize="11"
+                                                 TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </Border>
+                    <WrapPanel x:Name="PermissionButtonsHost" Orientation="Horizontal" />
+                </StackPanel>
+            </Border>
+
+            <!-- Slash commands popup -->
+            <Border x:Name="SlashPopupBorder"
+                    IsVisible="False"
+                    MaxHeight="180"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    Background="{DynamicResource SurfaceBrush}">
+                <ListBox x:Name="SlashCommandsList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         DoubleTapped="OnSlashCommandDoubleTapped"
+                         SelectionChanged="OnSlashCommandSelectionChanged" />
+            </Border>
+
+            <!-- Floating rounded composer card -->
+            <Border Padding="10,8"
+                    CornerRadius="10"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    Background="{DynamicResource SurfaceBrush}">
+                <StackPanel Spacing="6">
+                    <WrapPanel x:Name="AttachmentsHost"
+                               IsVisible="False"
+                               Orientation="Horizontal" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="PromptBox"
+                                 AcceptsReturn="False"
+                                 TextWrapping="Wrap"
+                                 MinHeight="36"
+                                 MaxHeight="150"
+                                 BorderThickness="0"
+                                 Background="Transparent"
+                                 Padding="4,6"
+                                 VerticalContentAlignment="Center"
+                                 TextChanged="OnPromptTextChanged" />
+                        <Button x:Name="SendStopButton"
+                                Grid.Column="1"
+                                MinWidth="64"
+                                MinHeight="34"
+                                Padding="12,0"
+                                CornerRadius="7"
+                                FontWeight="SemiBold"
+                                VerticalAlignment="Bottom"
+                                Click="OnSendOrStopClick" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- Timeline host: full-width scroll track, centered reading column inside -->
+        <Grid>
+            <ScrollViewer x:Name="TimelineScroll"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto"
+                          ScrollChanged="OnTimelineScrollChanged">
+                <StackPanel x:Name="TimelineHost"
+                            HorizontalAlignment="Stretch"
+                            MaxWidth="880"
+                            Margin="16,14,16,20"
+                            Spacing="4" />
+            </ScrollViewer>
+
+            <!-- Empty / connecting state -->
+            <Border x:Name="EmptyStatePanel"
+                    Padding="24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="420">
+                <StackPanel Spacing="8" HorizontalAlignment="Center">
+                    <TextBlock x:Name="EmptyTitleText"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                    <TextBlock x:Name="EmptyHintText"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- Jump to bottom pill -->
+            <Button x:Name="ScrollToBottomButton"
+                    IsVisible="False"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,0,12"
+                    Padding="12,4"
+                    CornerRadius="14"
+                    FontSize="11.5"
+                    Click="OnScrollToBottomClick" />
+        </Grid>
+    </DockPanel>
+</UserControl>

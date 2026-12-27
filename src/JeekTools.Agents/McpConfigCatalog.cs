@@ -178,12 +178,14 @@ public static class McpConfigCatalog
         static string? RootKey(McpTargetConfig item) =>
             item.Format is ConfigFormat.Toml or ConfigFormat.CordisPatch ? null : item.JsonRootKey ?? "mcpServers";
 
-        static GlobalTarget Global(McpTargetConfig item)
+        var configuredEnv = CollectConfiguredEnvironment(effective);
+
+        GlobalTarget Global(McpTargetConfig item)
         {
             Func<GlobalConfigEnvironment, IReadOnlyList<string>> resolve = item switch
             {
-                { Path: { Length: > 0 } path } => env => [ExpandGlobalPath(env, path)],
-                { Strategy: "dsh-home" } => env => [ExpandGlobalPath(env, "%DSH_HOME%/cordis.patch.yml")],
+                { Path: { Length: > 0 } path } => env => [ExpandGlobalPath(env, path, configuredEnv)],
+                { Strategy: "dsh-home" } => env => [ExpandGlobalPath(env, "%DSH_HOME%/cordis.patch.yml", configuredEnv)],
                 { Strategy: "claude-desktop-msix" } => env => [ResolveClaudeDesktopConfigPath(env)],
                 { Strategy: "t3-code-antigravity" } => ResolveT3AntigravityConfigPaths,
                 _ => throw new ArgumentException($"Missing global path or strategy for {item.Id}.")
@@ -201,32 +203,95 @@ public static class McpConfigCatalog
                 .OrderBy(t => t.Label, StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
-    private static string ExpandGlobalPath(GlobalConfigEnvironment env, string template)
+    private static Dictionary<string, string> CollectConfiguredEnvironment(AgentRegistryConfig effective)
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in effective.Providers)
+        {
+            if (provider.Enabled == false)
+                continue;
+            if (provider.Environment != null)
+            {
+                foreach (var (k, v) in provider.Environment)
+                    if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                        env[k] = v;
+            }
+            if (provider.Surfaces == null)
+                continue;
+            foreach (var surface in provider.Surfaces)
+            {
+                if (surface.Enabled == false || surface.Launch?.Environment == null)
+                    continue;
+                foreach (var (k, v) in surface.Launch.Environment)
+                    if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                        env[k] = v;
+            }
+        }
+        return env;
+    }
+
+    private static string ExpandGlobalPath(
+        GlobalConfigEnvironment env,
+        string template,
+        IReadOnlyDictionary<string, string>? configuredEnv = null)
     {
         var path = AgentPaths.Expand(template, name => name.ToUpperInvariant() switch
         {
             "USERPROFILE" => env.UserProfile,
             "APPDATA" => env.AppData,
             "LOCALAPPDATA" => env.LocalAppData,
-            "CODEX_HOME" => ResolveEnvHome(env, "CODEX_HOME", Path.Combine(env.UserProfile, ".codex")),
-            "DSH_HOME" => ResolveEnvHome(env, "DSH_HOME", Path.Combine(env.UserProfile, ".dsh")),
-            "GROK_HOME" => ResolveEnvHome(env, "GROK_HOME", Path.Combine(env.UserProfile, ".grok")),
-            "COPILOT_HOME" => ResolveEnvHome(env, "COPILOT_HOME", Path.Combine(env.UserProfile, ".copilot")),
-            "PI_CODING_AGENT_DIR" => ResolveEnvHome(env, "PI_CODING_AGENT_DIR", Path.Combine(env.UserProfile, ".pi", "agent")),
-            "T3CODE_HOME" => ResolveEnvHome(env, "T3CODE_HOME", Path.Combine(env.UserProfile, ".t3")),
-            _ => env.GetEnvironmentVariable(name)
+            "CODEX_HOME" => ResolveEnvHome(env, "CODEX_HOME", Path.Combine(env.UserProfile, ".codex"), configuredEnv),
+            "DSH_HOME" => ResolveEnvHome(env, "DSH_HOME", Path.Combine(env.UserProfile, ".dsh"), configuredEnv),
+            "GROK_HOME" => ResolveEnvHome(env, "GROK_HOME", Path.Combine(env.UserProfile, ".grok"), configuredEnv),
+            "COPILOT_HOME" => ResolveEnvHome(env, "COPILOT_HOME", Path.Combine(env.UserProfile, ".copilot"), configuredEnv),
+            "PI_CODING_AGENT_DIR" => ResolveEnvHome(env, "PI_CODING_AGENT_DIR", Path.Combine(env.UserProfile, ".pi", "agent"), configuredEnv),
+            "T3CODE_HOME" => ResolveEnvHome(env, "T3CODE_HOME", Path.Combine(env.UserProfile, ".t3"), configuredEnv),
+            _ => ResolveEnvVar(env, name, configuredEnv)
         });
         if (path == null || !Path.IsPathFullyQualified(path))
             throw new ArgumentException($"Cannot resolve absolute global MCP path '{template}'.");
         return path;
     }
 
+    private static string? ResolveEnvVar(
+        GlobalConfigEnvironment environment,
+        string variableName,
+        IReadOnlyDictionary<string, string>? configuredEnv)
+    {
+        string? configured = null;
+        if (configuredEnv != null && configuredEnv.TryGetValue(variableName, out var raw) && !string.IsNullOrWhiteSpace(raw))
+            configured = ExpandConfiguredValue(environment, raw.Trim());
+
+        if (ReferenceEquals(environment, GlobalConfigEnvironment.Current) && !string.IsNullOrWhiteSpace(configured))
+            return configured;
+
+        var direct = environment.GetEnvironmentVariable(variableName);
+        if (!string.IsNullOrWhiteSpace(direct))
+            return direct.Trim();
+
+        return configured;
+    }
+
+    private static string ExpandConfiguredValue(GlobalConfigEnvironment env, string value)
+    {
+        if (!value.Contains('%'))
+            return value;
+        return AgentPaths.Expand(value, name => name.ToUpperInvariant() switch
+        {
+            "USERPROFILE" => env.UserProfile,
+            "APPDATA" => env.AppData,
+            "LOCALAPPDATA" => env.LocalAppData,
+            _ => env.GetEnvironmentVariable(name)
+        }) ?? value;
+    }
+
     private static string ResolveEnvHome(
         GlobalConfigEnvironment environment,
         string variableName,
-        string fallback)
+        string fallback,
+        IReadOnlyDictionary<string, string>? configuredEnv = null)
     {
-        var configured = environment.GetEnvironmentVariable(variableName);
+        var configured = ResolveEnvVar(environment, variableName, configuredEnv);
         return string.IsNullOrWhiteSpace(configured) ? fallback : configured.Trim();
     }
 
