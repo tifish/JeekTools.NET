@@ -78,21 +78,17 @@ public sealed class AcpTests
                         ["result"] = new JsonObject
                         {
                             ["sessionId"] = sid,
-                            ["configOptions"] = new JsonArray
-                            {
+                            ["configOptions"] = new JsonArray(
                                 new JsonObject
                                 {
                                     ["id"] = "model",
                                     ["name"] = "Model",
                                     ["category"] = "model",
                                     ["currentValue"] = "fast",
-                                    ["options"] = new JsonArray
-                                    {
+                                    ["options"] = new JsonArray(
                                         new JsonObject { ["value"] = "fast", ["name"] = "Fast" },
-                                        new JsonObject { ["value"] = "pro", ["name"] = "Pro" }
-                                    }
-                                }
-                            }
+                                        new JsonObject { ["value"] = "pro", ["name"] = "Pro" })
+                                })
                         }
                     });
                     t.PushIncoming(new JsonObject
@@ -105,10 +101,8 @@ public sealed class AcpTests
                             ["update"] = new JsonObject
                             {
                                 ["sessionUpdate"] = "available_commands_update",
-                                ["availableCommands"] = new JsonArray
-                                {
-                                    new JsonObject { ["name"] = "compact", ["description"] = "Compact context" }
-                                }
+                                ["availableCommands"] = new JsonArray(
+                                    new JsonObject { ["name"] = "compact", ["description"] = "Compact context" })
                             }
                         }
                     });
@@ -160,11 +154,9 @@ public sealed class AcpTests
                                 ["title"] = "jrm-remote: terminal_run",
                                 ["kind"] = "execute"
                             },
-                            ["options"] = new JsonArray
-                            {
+                            ["options"] = new JsonArray(
                                 new JsonObject { ["optionId"] = "allow_once", ["name"] = "Allow", ["kind"] = "allow_once" },
-                                new JsonObject { ["optionId"] = "reject_once", ["name"] = "Reject", ["kind"] = "reject_once" }
-                            }
+                                new JsonObject { ["optionId"] = "reject_once", ["name"] = "Reject", ["kind"] = "reject_once" })
                         }
                     });
                     t.PushIncoming(Update(sid2, new JsonObject
@@ -172,18 +164,14 @@ public sealed class AcpTests
                         ["sessionUpdate"] = "tool_call_update",
                         ["toolCallId"] = "tc-1",
                         ["status"] = "completed",
-                        ["content"] = new JsonArray
-                        {
-                            new JsonObject { ["type"] = "text", ["text"] = "uptime: 10 days" }
-                        }
+                        ["content"] = new JsonArray(
+                            new JsonObject { ["type"] = "text", ["text"] = "uptime: 10 days" })
                     }));
                     t.PushIncoming(Update(sid2, new JsonObject
                     {
                         ["sessionUpdate"] = "plan",
-                        ["entries"] = new JsonArray
-                        {
-                            new JsonObject { ["content"] = "Check uptime", ["status"] = "completed" }
-                        }
+                        ["entries"] = new JsonArray(
+                            new JsonObject { ["content"] = "Check uptime", ["status"] = "completed" })
                     }));
                     t.PushIncoming(Update(sid2, new JsonObject
                     {
@@ -322,11 +310,9 @@ public sealed class AcpTests
             {
                 ["sessionId"] = "s1",
                 ["toolCall"] = new JsonObject { ["title"] = "Delete local file", ["kind"] = "delete" },
-                ["options"] = new JsonArray
-                {
+                ["options"] = new JsonArray(
                     new JsonObject { ["optionId"] = "allow", ["name"] = "Allow", ["kind"] = "allow_once" },
-                    new JsonObject { ["optionId"] = "deny", ["name"] = "Deny", ["kind"] = "reject_once" }
-                }
+                    new JsonObject { ["optionId"] = "deny", ["name"] = "Deny", ["kind"] = "reject_once" })
             }
         });
 

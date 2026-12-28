@@ -7,6 +7,6 @@
     <EmbeddedResource Include="Agents.defaults.json" LogicalName="Agents.defaults.json" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 </Project>
