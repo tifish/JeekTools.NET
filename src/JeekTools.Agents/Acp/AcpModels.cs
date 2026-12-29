@@ -158,7 +158,21 @@ public static class AcpPermissionPolicies
             ?? request.Options.FirstOrDefault(o =>
                 string.Equals(o.Kind, "allow_always", StringComparison.OrdinalIgnoreCase))?.OptionId
             ?? request.Options.FirstOrDefault(o =>
-                o.Name.StartsWith("Allow", StringComparison.OrdinalIgnoreCase))?.OptionId;
+                o.Kind is { Length: > 0 } k
+                && (k.StartsWith("allow", StringComparison.OrdinalIgnoreCase)
+                    || k.StartsWith("approve", StringComparison.OrdinalIgnoreCase)))?.OptionId
+            ?? request.Options.FirstOrDefault(o =>
+                o.OptionId.Equals("allow", StringComparison.OrdinalIgnoreCase)
+                || o.OptionId.Equals("allow_once", StringComparison.OrdinalIgnoreCase)
+                || o.OptionId.Equals("allow_always", StringComparison.OrdinalIgnoreCase)
+                || o.OptionId.Equals("approve", StringComparison.OrdinalIgnoreCase)
+                || o.OptionId.Equals("yes", StringComparison.OrdinalIgnoreCase))?.OptionId
+            ?? request.Options.FirstOrDefault(o =>
+                o.Name.StartsWith("Allow", StringComparison.OrdinalIgnoreCase)
+                || o.Name.StartsWith("Approve", StringComparison.OrdinalIgnoreCase)
+                || o.Name.Contains("允许", StringComparison.Ordinal)
+                || o.Name.Contains("同意", StringComparison.Ordinal)
+                || o.Name.Contains("批准", StringComparison.Ordinal))?.OptionId;
     }
 
     public static Func<AcpPermissionRequest, string?>? FromMcpServer(McpServerDefinition? server)

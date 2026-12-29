@@ -719,7 +719,8 @@ public sealed class AcpSession : IAgentAcpSession
             {
                 if (node is not JsonObject obj)
                     continue;
-                var optionId = obj["optionId"]?.GetValue<string>();
+                var optionId = obj["optionId"]?.GetValue<string>()
+                    ?? obj["id"]?.GetValue<string>();
                 if (string.IsNullOrEmpty(optionId))
                     continue;
                 options.Add(new AcpPermissionOption(

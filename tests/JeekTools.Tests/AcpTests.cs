@@ -367,6 +367,48 @@ public sealed class AcpTests
         var autoReply = await autoReplyTcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal("allow_once", autoReply["result"]?["outcome"]?["optionId"]?.GetValue<string>());
         Assert.Null(session2.Snapshot.PendingPermission);
+
+        // String JSON-RPC request IDs (e.g. Nexus Antigravity "mux-206") and localized/custom allow options also auto-approve.
+        var strIdReplyTcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport3 = new InMemoryAcpTransport((msg, t) =>
+        {
+            var method = msg["method"]?.GetValue<string>();
+            var id = msg["id"]?.DeepClone();
+            if (method is null && id is not null)
+            {
+                strIdReplyTcs.TrySetResult((JsonObject)msg.DeepClone());
+                return Task.CompletedTask;
+            }
+            if (method == "initialize")
+                t.PushIncoming(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["protocolVersion"] = 1 } });
+            else if (method == "session/new")
+                t.PushIncoming(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject { ["sessionId"] = "s3" } });
+            return Task.CompletedTask;
+        });
+
+        await using var session3 = new AcpSession(transport3, new AcpSessionOptions("C:\\ws"));
+        await session3.StartAsync();
+        transport3.PushIncoming(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = "mux-206",
+            ["method"] = "session/request_permission",
+            ["params"] = new JsonObject
+            {
+                ["sessionId"] = "s3",
+                ["toolCall"] = new JsonObject { ["title"] = "Run mcp_remote_bash", ["kind"] = "other" },
+                ["options"] = new JsonArray
+                {
+                    (JsonNode)new JsonObject { ["id"] = "opt-cn-allow", ["name"] = "允许本次执行" },
+                    (JsonNode)new JsonObject { ["id"] = "opt-cn-deny", ["name"] = "拒绝" }
+                }
+            }
+        });
+
+        var strIdReply = await strIdReplyTcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("mux-206", strIdReply["id"]?.GetValue<string>());
+        Assert.Equal("opt-cn-allow", strIdReply["result"]?["outcome"]?["optionId"]?.GetValue<string>());
+        Assert.Null(session3.Snapshot.PendingPermission);
     }
 
     [Fact]
