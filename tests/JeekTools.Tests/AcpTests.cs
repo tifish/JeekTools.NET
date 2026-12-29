@@ -468,6 +468,65 @@ public sealed class AcpTests
         Assert.Equal(@"C:\Users\alice\AppData\Local\GameBuddy\data\codex", expanded);
     }
 
+    [Fact]
+    public void AgentModelCatalogExtractsAcpModelsInfersCliFamiliesAndReadsCodexCatalog()
+    {
+        var acpOptions = new List<AcpConfigOption>
+        {
+            new("model", "Model", "model", null, "gemini-4-neon",
+            [
+                new("gemini-4-neon", "Gemini Neon"),
+                new("gemini-helium", "Gemini Helium"),
+            ]),
+            new("thought_level", "Thinking Level", "thought_level", null, "high",
+            [
+                new("xhigh", "Extra"),
+                new("low", "Low"),
+                new("high", "High"),
+                new("medium", "Medium"),
+            ]),
+        };
+
+        var extracted = AgentModelCatalog.ExtractAcpModels(acpOptions);
+        Assert.Equal(["gemini-4-neon", "gemini-helium"], extracted.Select(m => m.Id).ToArray());
+        Assert.Equal("Gemini Neon", extracted[0].DisplayName);
+        Assert.Equal(["low", "medium", "high", "xhigh"], extracted[0].Efforts);
+        Assert.Equal(["low", "medium", "high", "xhigh"], AgentModelCatalog.GetEfforts(null, extracted, "gemini-4-neon"));
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "jeektools-models-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var catalogPath = Path.Combine(tempDir, "catalog.json");
+            File.WriteAllText(catalogPath, """
+                {"models":[{"slug":"gpt-custom","visibility":"list","supported_reasoning_levels":[{"effort":"xhigh"},{"effort":"low"}]}]}
+                """);
+            File.WriteAllText(Path.Combine(tempDir, "config.toml"),
+                $"model_catalog_json = \"{catalogPath.Replace("\\", "\\\\")}\"\n");
+
+            var customCodex = new AgentProviderConfig(
+                "codex_gamebuddy",
+                DisplayName: "Codex-GameBuddy",
+                Environment: new Dictionary<string, string> { ["CODEX_HOME"] = tempDir },
+                Surfaces:
+                [
+                    new AgentSurfaceConfig("terminal", Surface: AgentSurface.Terminal, Probe: new AgentProbeConfig(Paths: [@"C:\fake\codex.exe"]))
+                ]);
+
+            Assert.Equal("codex", AgentModelCatalog.InferCliFamily(customCodex));
+            var codexModels = AgentModelCatalog.GetModels(customCodex);
+            var single = Assert.Single(codexModels);
+            Assert.Equal("gpt-custom", single.Id);
+            Assert.Equal(["low", "xhigh"], single.Efforts);
+            Assert.Equal(["-m", "gpt-custom", "-c", "model_reasoning_effort=xhigh"],
+                AgentModelCatalog.BuildCliArguments("codex", "gpt-custom", "xhigh"));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
     private static JsonObject Update(string sessionId, JsonObject update) => new()
     {
         ["jsonrpc"] = "2.0",
