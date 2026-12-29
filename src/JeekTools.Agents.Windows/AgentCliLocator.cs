@@ -296,15 +296,19 @@ public sealed class AgentCliLocator(AgentProbeEnvironment environment)
 
     internal System.Collections.Generic.IEnumerable<string> EnumerateT3CodeHomes()
     {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (environment.Variable("T3CODE_HOME") is { Length: > 0 } configured)
         {
-            yield return configured.Trim();
-            yield break;
+            var trimmed = configured.Trim();
+            if (seen.Add(trimmed))
+                yield return trimmed;
         }
 
-        yield return Path.Combine(
+        var defaultHome = Path.Combine(
             environment.Folder(Environment.SpecialFolder.UserProfile),
             ".t3");
+        if (seen.Add(defaultHome))
+            yield return defaultHome;
     }
 
     /// <summary>

@@ -422,6 +422,52 @@ public sealed class AcpTests
         Assert.Equal(["C:\\Bridge\\nexus.mjs"], agy.Surfaces![0].Probe!.RequiredFiles!);
     }
 
+    [Fact]
+    public void T3CodeAcpDiscoveryParsesCustomCliProviderInstancesWithTildePaths()
+    {
+        const string json = """
+            {
+              "providerInstances": {
+                "codex": {
+                  "driver": "codex",
+                  "enabled": true,
+                  "config": { "binaryPath": "codex" }
+                },
+                "codex_gamebuddy": {
+                  "driver": "codex",
+                  "displayName": "Codex-GameBuddy",
+                  "enabled": true,
+                  "config": {
+                    "homePath": "~/AppData\\Local\\GameBuddy\\data\\codex",
+                    "binaryPath": "~/AppData\\Local\\Programs\\GameBuddy\\harness\\codex\\baseline\\bin\\codex.exe"
+                  }
+                },
+                "claude_disabled": {
+                  "driver": "claudeAgent",
+                  "displayName": "Disabled Claude",
+                  "enabled": false,
+                  "config": { "homePath": "~/alt-claude" }
+                }
+              }
+            }
+            """;
+
+        var providers = T3CodeAcpDiscovery.ParseProviders(json);
+        var codexGb = Assert.Single(providers);
+        Assert.Equal("codex_gamebuddy", codexGb.Id);
+        Assert.Equal("Codex-GameBuddy", codexGb.DisplayName);
+        Assert.True(codexGb.HideWhenUnavailable);
+        Assert.NotNull(codexGb.Environment);
+        Assert.Equal("%USERPROFILE%/AppData\\Local\\GameBuddy\\data\\codex", codexGb.Environment!["CODEX_HOME"]);
+
+        var surface = Assert.Single(codexGb.Surfaces!);
+        Assert.Equal(AgentSurface.Terminal, surface.Surface);
+        Assert.Equal(["%USERPROFILE%/AppData\\Local\\Programs\\GameBuddy\\harness\\codex\\baseline\\bin\\codex.exe"], surface.Probe!.Paths!);
+
+        var expanded = AgentPaths.Expand("~/AppData\\Local\\GameBuddy\\data\\codex", key => key == "USERPROFILE" ? @"C:\Users\alice" : null);
+        Assert.Equal(@"C:\Users\alice\AppData\Local\GameBuddy\data\codex", expanded);
+    }
+
     private static JsonObject Update(string sessionId, JsonObject update) => new()
     {
         ["jsonrpc"] = "2.0",
